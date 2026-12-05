@@ -66,6 +66,7 @@
 |---|---|---|---|---|
 | Failing baseline | `python3 -m unittest discover -s scripts/tests`, before the script existed | All tests fail | Ran 53 tests, failures=68 (subtests counted); every failure was the missing file | PASS (red first) |
 | Suite | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests` | All tests pass | Ran 77 tests, OK | PASS |
+| Suite with TOOL-002 | Same | All tests pass | Ran 83 tests, OK (6 TOOL-002 tests; see [TOOL-002.md](TOOL-002.md)) | PASS |
 | Kit | `python3 scripts/check_kit.py` | PASS | `PASS 8 agents, 6 workflows (3 issue-scoped), 17 requirements, 8 slices and core files. Static checks only.` | PASS |
 | Real repository | `python3 scripts/sd_scope.py build F01 A02` | REJECT until A01 is accepted on `main` | `REJECT predecessor F01/A01 not accepted` (exit 2) | PASS |
 | Malformed input | `python3 scripts/sd_scope.py build F01 'A02;id'` | REJECT, without echoing the input | `REJECT item token <invalid>; expected A[0-9]{2}` (exit 2) | PASS |
@@ -103,6 +104,7 @@ Round 2 verdicts:
 - `check-diff` runs locally, under the agent's control. An agent with Bash can move local refs such as `main`. It is therefore a guard rail, not a control. The real controls are CODEOWNERS on `.claude/` and `scripts/`, the `main` ruleset, and a CI job that runs `check-diff` against the protected `origin/main` (proposed for A02).
 - The lead declares the permitted paths. The script only requires a literal first path segment and rejects `**`; with `fnmatch`, `*` also matches `/`, so `docs/*` covers every non-protected file under `docs/`. Whether the globs match the approved brief is a review judgement: sd-review compares the `globs` output with the brief.
 - The shell-injection defence in the skills relies on the model validating the tokens. The script validates them again. Permission prompts must stay on.
+- Staged-only changes were missed until TOOL-002 (owner finding, fixed in this PR; see [TOOL-002.md](TOOL-002.md)).
 - Changes hidden with `--skip-worktree` or `--assume-unchanged` are not detected.
 - An ignored `.claude/settings.local.json` (Claude Code writes it when a permission choice is saved) makes check-diff fail with PROTECTED whether or not it changed. This is intended (R5); the user removes or relocates the file before running the gate.
 - The real repository cannot pass the gate for A02 until A01 acceptance is recorded in `docs/state.md` on `main`.
