@@ -34,8 +34,13 @@ def reject(reason):
 def git(root, *args):
     """Run git with an argument list; return (exit code, stdout)."""
     try:
-        proc = subprocess.run(["git", "-c", "core.fsmonitor=false"] + list(args), cwd=root, text=True,
-                              errors="replace", capture_output=True)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GIT_")}
+        proc = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "-c",
+             "core.untrackedCache=false", "-c", "diff.ignoreSubmodules=none"]
+            + list(args), cwd=root, text=True, errors="replace",
+            capture_output=True, env=env)
     except OSError:
         reject("git is not available")
     return proc.returncode, proc.stdout
@@ -59,6 +64,25 @@ def worktree_accepted_lines(root):
             return accepted_lines(fh.read())
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def index_accepted_lines(root):
+    code, out = git(root, "show", ":docs/state.md")
+    return accepted_lines(out) if code == 0 else None
+
+
+def gitlinks(root):
+    """Paths of every mode-160000 entry in the index and in HEAD."""
+    found = set()
+    for args in (("ls-files", "-s", "-z"), ("ls-tree", "-r", "-z", "HEAD")):
+        code, out = git(root, *args)
+        if code != 0:
+            reject("git could not list gitlinks")
+        for entry in out.split("\0"):
+            meta, _, path = entry.partition("\t")
+            if path and meta.split(" ", 1)[0] == "160000":
+                found.add(path)
+    return sorted(found)
 
 
 def parse_args(argv):
@@ -94,7 +118,7 @@ def trusted_base(root):
                   "refs/heads/main^{commit}")
     if code != 0:
         reject("main branch not found")
-    code, out = git(root, "merge-base", "HEAD", "main")
+    code, out = git(root, "merge-base", "HEAD", "refs/heads/main")
     if code != 0 or not out.strip():
         reject("no merge-base with main")
     return out.strip()
@@ -209,16 +233,25 @@ def permitted_globs(root, evidence):
 
 def changed_files(root, base):
     files = set()
-    for args in (("diff", "--no-renames", "--name-only", "-z", base, "--"),
-                 ("diff", "--no-renames", "--name-only", "-z",
+    ignored_specs = [":(glob)**/.claude/**", ":(glob)**/CLAUDE.local.md",
+                     ":(glob)**/CLAUDE.md"]
+    ignored_specs += [":(literal)" + f for f in
+                      sorted(PROTECTED_FILES | GUARDED_FILES)]
+    ignored_specs += [":(glob)" + d + "**" for d in
+                      PROTECTED_DIRS + GUARDED_DIRS]
+    ignored_specs += [":(glob)docs/evidence/**", ":(glob)**/.gitignore",
+                      ":(glob)**/.gitattributes"]
+    nosub = "--ignore-submodules=none"
+    for args in (("diff", nosub, "--no-renames", "--name-only", "-z", base,
+                  "--"),
+                 ("diff", nosub, "--no-renames", "--name-only", "-z",
                   base + "...HEAD", "--"),
                  ("diff", "--cached", "--no-renames", "--name-only", "-z",
                   base, "--"),
-                 ("diff", "--no-renames", "--name-only", "-z", "--"),
+                 ("diff", nosub, "--no-renames", "--name-only", "-z", "--"),
                  ("ls-files", "-z", "--others", "--exclude-standard"),
                  ("ls-files", "-z", "--others", "--ignored",
-                  "--exclude-standard", "--",
-                  ":(glob)**/.claude/**", ":(glob)**/CLAUDE.local.md")):
+                  "--exclude-standard", "--") + tuple(ignored_specs)):
         code, out = git(root, *args)
         if code != 0:
             reject("git could not list changed files")
@@ -235,7 +268,8 @@ def is_protected(path, own_evidence):
 
 
 def is_guarded(path):
-    return path in GUARDED_FILES or path.startswith(GUARDED_DIRS)
+    return (path in GUARDED_FILES or path.startswith(GUARDED_DIRS)
+            or os.path.basename(path) in (".gitignore", ".gitattributes"))
 
 
 def is_allowed(path, own_evidence, globs):
@@ -272,15 +306,23 @@ def main(argv):
     files = changed_files(root, trusted)
     bad = []
     for path in files:
-        if is_protected(path, own):
+        if path.endswith("/"):
+            bad.append("NESTED-REPO " + printable(path))
+        elif is_protected(path, own):
             bad.append("PROTECTED " + printable(path))
         elif is_guarded(path) and path not in globs:
             bad.append("GUARDED " + printable(path))
         elif not is_allowed(path, own, globs):
             bad.append("OUT-OF-SCOPE " + printable(path))
+    for path in gitlinks(root):
+        bad.append("GITLINK " + printable(path))
+    index_lines = index_accepted_lines(root)
+    if index_lines is None:
+        bad.append("PROTECTED docs/state.md (Accepted slices line)")
     base_line = accepted_lines(committed(root, "docs/state.md", trusted))
     if (accepted_lines(committed(root, "docs/state.md", "HEAD")) != base_line
-            or worktree_accepted_lines(root) != base_line):
+            or worktree_accepted_lines(root) != base_line
+            or (index_lines is not None and index_lines != base_line)):
         bad.append("PROTECTED docs/state.md (Accepted slices line)")
     if bad:
         print("\n".join(bad), file=sys.stderr)
