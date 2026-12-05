@@ -128,3 +128,19 @@ Security-lead confirmed as correct, with no change needed:
 - the sequence-gap and bytea corrections;
 - **faithful preservation of the RLS dissent**.
 
+## 7. Security-lead re-review of commit `a7c39f8`, 2026-12-05
+
+**Verdict:** CHANGES REQUIRED, minor and text-only. Security-lead confirmed that H-1, H-2 and M-1 to M-4 are fixed in the text and that no High issue remains. It also confirmed that principal suspension is correctly labelled as proposed and that the RLS dissent is preserved. It asked for a diff check of R-1 before A03.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| R-1 | Medium | The §5.1 callback could re-enable a suspended principal through the upsert, and did not refuse disabled principals | The callback refuses disabled principals. The upsert never writes `status`. T-09(c) asserts the status stays disabled, with no session and no `auth.login` row. |
+| R-2 | Low | The §6 denial table lacked the suspended and revalidation-revoked 401 cases and the login-refused page | Rows added. The body never discloses suspension. |
+| R-3 | Low | `subject_mismatch` was missing from the enum; `principal_disabled` was unused | Enum fixed |
+| R-4 | Low | The lease bound ignored skew and write latency | L ≥ refresh timeout + 2S + write budget, so the default is 6 s. T-44 extended. |
+| R-5 | Low | The operator audit lacked a person identity; the migrator role was too broad | `metadata.operator` is required. Dedicated least-privilege role `aegis_admin`. |
+| R-6 | Low | ADR D6 mixed owner-approved and proposed mechanics | Split explicitly |
+| R-7 | Low | `authn.login_refused_disabled` was not in the critical set | Added |
+
+The diff check of these fixes is recorded in §8.
+
