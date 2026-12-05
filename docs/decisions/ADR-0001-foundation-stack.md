@@ -2,7 +2,7 @@
 
 | ID | Date | Owner | Status | Base revision |
 |---|---|---|---|---|
-| ADR-0001 (backlog F01/A01; GitHub #1, owner-supplied mapping) | 2026-12-05 | **Product/engineering owner — to be named by a human** | **proposed** | `85f8858a57ac0643c086e87b566417c3396fd814` |
+| ADR-0001 (backlog F01/A01; GitHub #1; F01 tracking #33) | 2026-12-05 | **Product Owner** (the session's human owner; name to be recorded by them) | **D1–D7 approved with corrections, 2026-12-05** (D7 for F01 only). **D8 still proposed** because the owner did not address it. See the Decision record. | `85f8858a57ac0643c086e87b566417c3396fd814` (plan reviewed at `514dcec`) |
 
 ## Problem and requirement IDs
 
@@ -61,7 +61,8 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 - `{id}` is a server-generated UUIDv4.
 - `display_number` comes from a global identity sequence and is shown as a reference. The prefix is TBD and can wait until F07. It is never used for lookup or authorisation.
 - The Redmine original ID goes in a separate unique, nullable `legacy_reference` column (F07), so the two namespaces can't collide.
-- **Residual risk:** sequence gaps let B infer organisation-wide ticket volume, but nothing about A's ticket. This is low impact, but it is a count-inference question under R03, so **the owner must accept or reject it**. The alternative is random short codes, which cost collision retries and are harder to read over the phone.
+- **Gaps are expected (corrected per owner finding 2).** Any rolled-back transaction that consumed an identity value leaves a gap: validation, FK and CHECK failures after the insert, idempotency race losers, timeouts, deadlocks, cancellations and crashes. Values are unique and increasing in allocation order, but neither contiguous nor commit-ordered. They are never used for counting, reconciliation, ordering or pagination.
+- **Residual risk:** the reference sequence lets B infer organisation-wide ticket volume, but nothing about A's ticket. This is low impact, but it is a count-inference question under R03, so **the owner must accept or reject it**. The alternative is random short codes, which cost collision retries and are harder to read over the phone.
 - UUIDv7 was rejected because it embeds the creation time and gives no benefit at this scale.
 
 ### D4 Local OIDC — **recommend: pinned Keycloak container with committed synthetic realm and local TLS**
@@ -98,13 +99,14 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 
 | Option | Assessment |
 |---|---|
-| **Revalidate every N min (proposed N = 5) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (compare-and-set on `revalidated_at`), so parallel requests cannot double-refresh under token rotation. `invalid_grant` or a disabled user revokes the session. **Transport errors or Keycloak 5xx give a bounded grace period that never exceeds the revocation target** (proposed), after which the session returns 401. | Fails closed within the target. One Keycloak call per N per active session. A Keycloak outage longer than the grace period logs users out. **The owner chooses** between this availability trade-off and strict fail-closed (grace = 0). **Recommended: grace as described.** |
+| **Revalidate every N min (N = 5, owner-approved) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (a lease via compare-and-set), so parallel requests cannot double-refresh under token rotation. `invalid_grant` or a disabled user revokes the session. **Transport errors or Keycloak 5xx are tolerated only until `last_validated_at` + 15 min. Failed attempts never extend this** (owner rule). After that the session returns 401. Full concurrency, rotation-failure and outage behaviour: F01.md §5.6. | Fails closed within the target. One Keycloak call per N per active session. A Keycloak outage longer than the grace period logs users out. **The owner chooses** between this availability trade-off and strict fail-closed (grace = 0). **Recommended: grace as described.** |
 | App kill switch (revoke all sessions for a principal) | Required for incident response (docs/operations.md). **Recommended.** |
-| OIDC back-channel logout | Near-instant, but a lost push fails open and it adds an inbound endpoint. Optional, before pilot. Store `idp_sid` now. |
+| OIDC back-channel logout | Near-instant, but a lost push fails open and it adds an inbound endpoint. Store `idp_sid` now. **Owner decision: evaluate before production** (RISK-22). |
 | Introspection on every request | Rejected (availability coupling). |
 
 - **Gap outside Aegis:** suspending a user in Google Workspace may not end the brokered Keycloak user or SSO session. The end-to-end target needs Keycloak-side sync, an SSO max lifetime no longer than the target, or an offboarding runbook. This is a **pilot blocker (RISK-01), owned by the identity administrator**.
-- The 15-minute target is a configurable placeholder.
+- **Owner decision:** the maximum revocation target is 15 minutes and is configurable, but never above 15. Google Workspace suspension propagation through Keycloak **must be tested end to end before pilot** (RISK-01).
+- **Emergency session revocation (kill switch) is mandatory** (owner decision).
 - **Trust-boundary note:** storing encrypted refresh tokens in PostgreSQL is a new sensitive asset and needs owner approval (CLAUDE.md: "Ask the owner before changing a trust boundary").
 
 ### D7 Authorisation enforcement — **recommend: central policy + single scoped query; RLS prerequisites now, decision in F02**
@@ -117,6 +119,10 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 - Compensating test SC-20: run every sqlc read query as B against A's data and expect zero rows.
 - **Security-lead dissent:** enable narrow RLS on `ticket` in F01, because retrofitting costs more later.
 - **Lead position:** enabling RLS in F02 is an additive, non-destructive migration once the prerequisites exist. Deciding it together with the membership model avoids drift between SQL and Go policy. **Owner decides.**
+- **Owner decision (2026-12-05):** RLS deferral is accepted **for F01 only**, with SC-20 as the compensating control. **ARCH-REQ-F02-RLS:**
+  - Before the F02 multi-team permission model (A05–A08) is finalised, architecture-lead and security-lead must review RLS against the membership model.
+  - The outcome is recorded in a new ADR and approved by the owner before any F02 permission-model coding.
+  - The security-lead dissent above is preserved as input to that review.
 
 ### D8 Jobs and outbox — **recommend: none in F01**
 
@@ -166,9 +172,46 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 
 ## Decision record
 
+**Human decision:** recorded 2026-12-05 by the Product Owner, the human owner of this session, after an independent architectural review of commit `514dcec`. Agents recorded the decision; they did not make it.
+
+| Decision | Outcome |
+|---|---|
+| D1 stack | **Approved.** Go, same-origin BFF, embedded React/Vite/TypeScript frontend, PostgreSQL. |
+| D2 data access and migrations | **Approved.** pgx, sqlc, goose. Correction: PostgreSQL has no `bytea(32)`; use `bytea` with an explicit `octet_length` CHECK. |
+| D3 identifiers | **Approved.** UUID identifiers, human-readable ticket references, `reporter_principal_id`. Correction: sequence gaps occur on any rolled-back transaction. |
+| D4 local OIDC | **Approved.** Containerised Keycloak with local TLS. |
+| D5 session | **Approved.** Opaque server-side session; idle 30 min, absolute 12 h. |
+| D6 revocation | **Approved.** Revalidation every 5 min. Maximum revocation target 15 min. Encrypted server-side refresh-token storage. Mandatory emergency revocation. The grace period is calculated from the last successful identity validation, and failed refreshes never extend it. Back-channel logout to be evaluated before production. Google suspension propagation through Keycloak to be tested end to end before pilot. Concurrent behaviour must be defined; see F01.md §5.6. |
+| D7 authorisation | **Approved for F01 only:** RLS deferral with SC-20. **ARCH-REQ-F02-RLS** created. |
+| Also approved | Department-based routing (X10), idempotency keys (X5), and unmapped projects accepted into a visible queue (X4) |
+| D8 jobs and outbox | **Not addressed** by the owner, so it remains proposed |
+
+**Additional owner findings, all applied** (see `docs/evidence/F01-A01-review-findings.md` §5):
+1. bytea length constraint.
+2. Sequence gaps.
+3. Concurrent revalidation, rotation-failure and outage behaviour.
+4. Rate-limited security telemetry.
+5. Separation of audit events and security events.
+6. Issue mapping: A01 = #1, A02 = #3, F01 tracking = #33.
+
+**Not explicitly covered by the decision.** These remain proposed until confirmed in the PR review:
+- the added `GET /api/v1/catalogue` and `GET /api/v1/session` endpoints;
+- the `description` and `status` fields;
+- the status-code table and its precedence;
+- the residual volume inference from references (RISK-11);
+- encrypted ID-token storage for the logout hint (part of the D5 session design; RISK-14);
+- D8;
+- named humans for the risk-owner roles.
+
 | Field | Value |
 |---|---|
-| Human decision | **Not yet made.** The owner records approve, amend or reject per D1–D8 in docs/state.md under "Owner approvals". |
-| Evidence link | [docs/evidence/F01-A01.md](../evidence/F01-A01.md) |
-| Date | — |
-| Review triggers | A02 dependency review rejects the npm set (revisit D1). Keycloak version cannot support required checks (revisit D4/D6). F02 membership design (revisit D7). F05 jobs design (revisit D8). Any change to session or token storage (revisit D5/D6). |
+| Evidence | [docs/evidence/F01-A01.md](../evidence/F01-A01.md), [review findings](../evidence/F01-A01-review-findings.md) |
+| A01 acceptance | **Not recorded.** Merging the planning PR is a human decision. |
+
+**Review triggers:**
+- The A02 dependency review rejects the npm set (revisit D1).
+- The Keycloak version cannot support the required checks (revisit D4/D6).
+- **ARCH-REQ-F02-RLS** comes due (revisit D7).
+- F05 jobs design (revisit D8).
+- Any change to session or token storage (revisit D5/D6).
+- The back-channel logout evaluation before production (revisit D6).

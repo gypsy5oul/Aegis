@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Slice / backlog item | F01 / A01 "Approve architecture and threat model" |
-| GitHub issue | #1 — **owner-supplied mapping, not verified remotely** (FIRST-SESSION.md forbids contacting external systems) |
+| GitHub issues | F01 tracking **#33**; A01 = **#1**; A02 = **#3**. Verified by the Product Owner on 2026-12-05; agents did not query GitHub. |
 | Requirement IDs | R01, R02, R03 (F01 subset); R04–R17 only where F01 must not preclude them |
 | Base revision | `85f8858a57ac0643c086e87b566417c3396fd814` on branch `ccr-82fdc3d9-x4bdv3` (clean tree) |
 | Date | 2026-12-05 |
-| Status | **PROPOSED — awaiting owner review. Nothing in this file is approved.** |
+| Status | **Product Owner decisions recorded 2026-12-05** (ADR-0001 Decision record, docs/state.md). Owner corrections applied. Anything not covered by those decisions remains **proposed**. A01 is **not yet accepted**. |
 | Companion files | [F01.md](F01.md) · [threat-model.md](threat-model.md) · [risks.md](risks.md) · [ADR-0001](../decisions/ADR-0001-foundation-stack.md) · [operator-summary.md](operator-summary.md) · [A01-pr-draft.md](A01-pr-draft.md) · [evidence](../evidence/F01-A01.md) |
 
 ## 1. Confirmed rules (from the baseline documents)
@@ -64,7 +64,7 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | X4 | Invalid pairing covers a wrong customer/project, an unmapped team or a wrong category. | **Narrowed.** Invalid means: (a) project not under customer, (b) category not mapped to department, or (c) unknown or inactive ID. A project without a support-group mapping is **not** an intake rejection. Per R06 it leaves a visible queue item and alerts the lead (F04). |
 | X5 | Idempotency key scoped to the principal. | **Kept and strengthened.** The `Idempotency-Key` header is **required** on create. The key is unique per `(principal, key)`. |
 | X6 | Sessions live in PostgreSQL. The BFF lives in the Go API binary. | **Kept.** |
-| X7 | 15-minute revocation placeholder. | **Kept as a configurable placeholder.** The mechanism is proposed in ADR-0001 D6. The upstream Google→Keycloak propagation is a pilot blocker (RISK-01). |
+| X7 | 15-minute revocation placeholder. | **Owner decision 2026-12-05: maximum revocation target is 15 min, with a 5-minute revalidation interval.** Mechanism in ADR-0001 D6 and F01.md §5.6. The upstream Google→Keycloak propagation is a pilot blocker (RISK-01). |
 | X8 | Human numbers must not collide with Redmine IDs. | **Kept.** The UUID is the API identifier. `display_number` is separate. The Redmine ID goes in a separate `legacy_reference` column (F07). |
 | X9 | Priority, environment, impact and P1 are out of F01. | **Kept.** They are added later as additive columns, with no speculative columns now. |
 | X10 (new) | "Team" (R02, roadmap) and "department" (R05, R13) are the same entity. | Use `department` in the schema and API. The UI label is "Team". **Owner should confirm.** |
@@ -152,7 +152,8 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | Catalogue (customer, project, department, category, mappings) | Catalogue module; seed in F01, admin in F02 | no | Retired with `active=false`, never deleted |
 | `ticket` | Ticket domain | yes (free text) | TBD by owners (docs/product.md "Confirm retention") |
 | `idempotency_record` | Ticket domain | no | 24 h proposed (purge job in F05) |
-| `audit_event` (IDs only, no ticket text) | Audit module; `aegis_app` has INSERT only | indirect | TBD. A separate restricted sink comes later (RISK-10) |
+| `audit_event` (IDs only, no ticket text): **application audit of state changes** | Audit module; `aegis_app` has INSERT only | indirect | TBD. A separate restricted sink comes later (RISK-10) |
+| Security events (denials, failures, abuse signals): **not** audit | `security` log stream → restricted security sink; rate-limited (F01.md §5.7) | indirect (truncated network, principal ID) | TBD by the security owner (RISK-10) |
 | Browser memory: CSRF token, form state, pending Idempotency-Key | SPA | — | Cleared on logout, on a principal change or on 401 |
 
 ## 6. Failure modes
@@ -160,8 +161,10 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | Failure | Detection | Behaviour (fail closed) |
 |---|---|---|
 | Keycloak unreachable at login | Callback or discovery error | Generic login error page. No session is created. |
-| Keycloak unreachable at revalidation | Transport error or 5xx on refresh | Proposed: the session continues for a bounded grace period that never exceeds the revocation target, measured from the last successful revalidation. After that it returns 401. **This trade-off is for the owner** (ADR-0001 D6). |
-| Refresh rejected (`invalid_grant`), or the user is disabled | Refresh error | Session revoked → 401. The SPA clears its state and offers re-login. Revalidation is single-flight per session (compare-and-set on `revalidated_at`), so parallel requests cannot double-refresh. |
+| Keycloak unreachable at revalidation | Transport error, 5xx or timeout on refresh | **Owner rule:** the session continues only until H = `last_validated_at` + 15 min. Failed attempts never extend it. After H the session returns 401 and is revoked. Retry backoff is 30 s. See F01.md §5.6. |
+| Refresh rejected (`invalid_grant`), or the user is disabled | Refresh error | Session revoked → 401. The SPA clears its state and offers re-login. Revalidation is single-flight per session (a lease via compare-and-set), so parallel requests cannot double-refresh (F01.md §5.6). |
+| Refresh response lost after Keycloak rotated the token | Next attempt gets `invalid_grant` | Session revoked and the user signs in again. This fail-closed outcome is accepted (RISK-24). |
+| Security telemetry sink unavailable | Drop counter | Requests proceed. Audit is unaffected because it is transactional and in the DB (F01.md §5.7–§5.8). |
 | PostgreSQL unavailable or slow | Context deadline, lock_timeout | 503 problem+json with a generic body and a request_id. Writes roll back. Readiness probe fails. |
 | A crash between ticket insert and commit | Transaction | Nothing persists, so there is no ticket without its audit row. A client retry with the same key creates it once. |
 | Concurrent same-key creates | Unique index wait | One ticket. The others replay it, or get 409 `request_in_progress` once lock_timeout is reached. |
@@ -182,7 +185,7 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | Plain-HTTP local issuer flag | A bypass flag in all but name. Local Keycloak uses bootstrap TLS instead. |
 | Token introspection on every request | Couples availability and latency to Keycloak. |
 | Atlas migrations | Commercial feature surface (paid-service question). goose is enough. |
-| PostgreSQL RLS **enabled in F01** | Deferred, not rejected. The F01 predicate is one equality enforced by a single scoped query. F01 does the near-zero-cost prerequisites, and enablement is decided in the F02 ADR. *Security-lead dissent recorded* (threat-model.md §6). |
+| PostgreSQL RLS **enabled in F01** | Deferred, not rejected. The F01 predicate is one equality enforced by a single scoped query. F01 does the near-zero-cost prerequisites, and enablement is decided in the F02 ADR. *Security-lead dissent recorded* (threat-model.md §6). **Owner decision 2026-12-05: deferral accepted for F01 only. Mandatory F02 architecture review ARCH-REQ-F02-RLS** (ADR-0001 D7). |
 | Outbox or River in F01 | No side effects in F01. Added later as additive work (F05). |
 | Separate cache, broker or service mesh | Not required (docs/roadmap.md). |
 

@@ -1,10 +1,10 @@
 # Delivery ledger
-Current phase: foundation plan drafted (F01/A01), awaiting owner review — nothing approved
+Current phase: F01/A01 owner decisions recorded (2026-12-05), corrections applied, planning PR awaiting independent human review — A01 not yet accepted
 Accepted slices: none
-Owner approvals: none
+Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). D8 not addressed. See the entry of that date.
 Current baseline: docs/product.md v1
-Proposed stack: Go, React TypeScript and PostgreSQL
-Next: owner reviews docs/plan/A01-pr-draft.md and records decisions below; then /sd-build F01 (A02 only)
+Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
+Next: human review and merge of the planning PR, then the owner records A01 accepted; complete the A02 (#3) preconditions; then /sd-build F01 scoped to A02 in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
 
@@ -82,3 +82,61 @@ A02, **only after** A01 is accepted by the owner. Its issue number has not been 
 ### Owner approvals for this entry
 
 none (to be recorded by a human)
+
+## 2026-12-05: Product Owner decisions on F01/A01 (recorded by the lead)
+
+The decisions below are **human decisions** stated by the session's human owner, acting as Product Owner, after an independent architectural review of commit `514dcec`. The lead only recorded them.
+
+| Field | Value |
+|---|---|
+| Issues (owner-verified) | F01 tracking #33, A01 #1, A02 #3 |
+| Branch | `ccr-82fdc3d9-x4bdv3` |
+| Base | `85f8858` |
+| Reviewed plan | `514dcec` |
+
+### Approved
+
+| Item | Decision |
+|---|---|
+| ADR-0001 D1, D2, D4 | Approved |
+| Contract | UUID identifiers, human-readable references, `reporter_principal_id`, department-based routing, idempotency keys, unmapped projects accepted into a visible queue |
+| D7 | RLS deferral for **F01 only**. ARCH-REQ-F02-RLS: architecture review of RLS before the F02 multi-team permission model is finalised. |
+| D5 / D6 | Opaque server-side session; idle 30 min; absolute 12 h; revalidation 5 min; maximum revocation 15 min; encrypted server-side refresh tokens; mandatory emergency revocation. Grace is measured from the last successful identity validation, and failed refreshes never extend it. Back-channel logout evaluated before production. Google suspension propagation through Keycloak tested end to end before pilot. |
+
+**Not addressed** (remain proposed):
+- D8;
+- the catalogue and session endpoints;
+- the `description` and `status` fields;
+- the status-code table;
+- RISK-11 residual;
+- ID-token storage for the logout hint;
+- named risk owners.
+
+### Owner findings and corrections
+
+Findings 1–6 were applied: bytea `octet_length`, sequence gaps, concurrent revalidation behaviour, rate-limited security telemetry, audit vs security separation, and the issue mapping. See `docs/evidence/F01-A01-review-findings.md` §5–§6.
+
+### Agents used in this update
+
+security-lead, read-only review of the security design delta. Result in review findings §6.
+
+### Checks
+
+`scripts/check_kit.py`. Results and timestamps are in `docs/evidence/F01-A01.md`.
+
+### Commit, push and PR
+
+Authorised by the owner. The PR is from `ccr-82fdc3d9-x4bdv3` into `main`. **Not merged. No issue closed. No implementation started.**
+
+### Acceptance
+
+A01 is **not accepted**. The owner records acceptance after human review and merge.
+
+### Next eligible issue
+
+A02 (#3), after A01 is accepted and the preconditions in `docs/plan/A01-pr-draft.md` are met.
+
+### Exact next command
+
+`/sd-build F01`, scoped to A02, in a fresh Opus session, on a new branch for issue #3.
+

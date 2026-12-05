@@ -1,105 +1,121 @@
 # Change summary
 
-**DRAFT — not opened. A human reviews, commits, pushes and opens the PR.**
+F01 foundation planning package for **A01 — Approve architecture and threat model**.
 
 | Field | Value |
 |---|---|
-| Change | Foundation architecture, threat model, F01 contract and risk register for owner approval |
-| Backlog item | F01 / **A01** "Approve architecture and threat model" |
-| GitHub issue | #1 (owner-supplied mapping; confirm before linking) |
+| GitHub issues | Refs #1 (A01), tracking #33 (F01). These are references only; nothing in this PR closes an issue. |
 | Requirements | R01, R02, R03 |
-| Base | `85f8858a57ac0643c086e87b566417c3396fd814` |
-| Candidate | The commit that a human creates from this working tree (not yet created) |
+| Base | `85f8858` (main) |
+| Branch | `ccr-82fdc3d9-x4bdv3` |
 
-**User outcome:** none directly. This PR records the decisions that must be approved before any F01 code is written (docs/backlog.md A01: "Obtain owner decision before coding").
+**User outcome:** none directly. The PR records the architecture, threat model, F01 contract, risk register and the **Product Owner decisions of 2026-12-05**, which are needed before any F01 code is written (docs/backlog.md A01: "Obtain owner decision before coding").
+
+**Owner decisions recorded** (ADR-0001 "Decision record", docs/state.md):
+
+| Item | Decision |
+|---|---|
+| D1, D2, D4 (stack) | Approved: Go, same-origin BFF, embedded React/Vite/TS, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS |
+| D3 and contract | Approved: UUIDs, human-readable references, `reporter_principal_id`, department-based routing, idempotency keys, unmapped projects accepted into a visible queue |
+| D7 | RLS deferral accepted **for F01 only**. **ARCH-REQ-F02-RLS** created. Security-lead dissent preserved. |
+| D5, D6 (sessions) | Approved: idle 30 min, absolute 12 h, revalidation 5 min, revocation target ≤ 15 min, encrypted refresh-token storage, mandatory emergency revocation. Grace is measured from the last successful validation and never extended by failures. Back-channel logout evaluated before production. Google suspension propagation tested end to end before pilot. |
+
+**Owner findings 1–6:** applied. See `docs/evidence/F01-A01-review-findings.md` §5.
 
 ## Scope
 
-| Item | Detail |
+**Files:**
+
+| Location | Files |
 |---|---|
-| Files | `docs/plan/{foundation,F01,threat-model,risks,operator-summary,A01-pr-draft}.md`, `docs/decisions/ADR-0001-foundation-stack.md`, `docs/evidence/F01-A01.md`, `docs/state.md` (appended) |
-| New dependencies | None. ADR-0001 *proposes* a dependency set; each one gets its review in A02. |
-| Explicit exclusions | No application code, SQL, CI, manifests or `.claude` changes. No GitHub configuration. No external contact. |
+| `docs/plan/` | `foundation.md`, `F01.md`, `threat-model.md`, `risks.md`, `operator-summary.md`, `A01-pr-draft.md` |
+| `docs/decisions/` | `ADR-0001-foundation-stack.md` |
+| `docs/evidence/` | `F01-A01.md`, `F01-A01-review-findings.md` |
+| `docs/` | `state.md` |
+
+**New dependencies:** none. ADR-0001 lists the set proposed for review in A02.
+
+**Explicit exclusions:**
+- No application code, SQL, CI, manifests or `.claude` changes.
+- No GitHub configuration. No issue closed or updated.
+- **Implementation has not started.**
 
 ## Verification
 
-- `scripts/check_kit.py` results before and after the change, with timestamps, are recorded in docs/evidence/F01-A01.md. Only runs that actually happened are listed there.
-- Specialist analysis, all read-only:
+| Check | Result |
+|---|---|
+| `scripts/check_kit.py` | PASS before and after every change set. Timestamps and output are in `docs/evidence/F01-A01.md`. |
+| Executable tests | None apply to A01, which is planning |
+| Secret, SAST and dependency scans | Not run. The tooling arrives in A02. |
 
-  | Agent | Mode |
-  |---|---|
-  | architecture-lead | read-only |
-  | security-lead | read-only, independent |
-  | test-engineer | plan-only, no writes |
-  | review-lead | review of the drafts; findings and re-review in the evidence file |
+Independent reviews by agents (agent reviews, **not approvals**):
 
-- No executable tests apply to A01.
+| Agent | Work |
+|---|---|
+| architecture-lead | Proposal |
+| security-lead | Threat model, then a review of the owner-correction delta |
+| test-engineer | Plan-only test matrix |
+| review-lead | Pass 1: BLOCK. Pass 2: READY FOR HUMAN REVIEW. |
+
+The full findings record, with dispositions, is in `docs/evidence/F01-A01-review-findings.md`.
 
 ### Independent human review checklist
 
-- [ ] C1–C15 in foundation.md §1 match docs/product.md, roadmap.md, security.md and operations.md.
-- [ ] §1.1: submit-for-any-customer (C2) is a separate action from reading another's ticket (C3). No shared predicate.
-- [ ] Assumption outcomes X1–X11 are acceptable, especially X4 (a project without a support-group mapping is not an intake rejection) and X10 (team = department).
-- [ ] ADR-0001 D1–D8: approve, amend or reject each one. The record is in docs/state.md "Owner approvals".
-- [ ] Residual risk accepted or rejected: display-number volume inference (RISK-11).
-- [ ] RLS **deferral accepted** with SC-20 as the compensating control, or rejected in favour of security-lead's dissent (D7, RISK-12). Enablement itself is decided in F02.
-- [ ] Encrypted refresh-token storage (D6, RISK-14) is an acceptable trust-boundary change.
-- [ ] F01.md §6 denial table and §8 acceptance cases are complete for R01–R03.
-- [ ] Rollback (F01.md §9) works using only additive migrations.
-- [ ] Risk owner roles are assigned to named humans (risks.md).
-- [ ] No secrets, real data, private infrastructure or personal data appear in these files.
-- [ ] GitHub protection (RISK-05) is scheduled with the repository administrator.
+- [ ] Owner decisions are reproduced faithfully in ADR-0001, docs/state.md and risks.md. Nothing claims more approval than was given.
+- [ ] Owner findings 1–6 are correctly applied:
+
+  | Finding | Where |
+  |---|---|
+  | bytea `octet_length` | F01.md §4 |
+  | Sequence gaps | F01.md §7, ADR D3 |
+  | Revalidation concurrency | F01.md §5.6 |
+  | Telemetry | F01.md §5.7, SC-24 |
+  | Audit vs security events | F01.md §5.8, SC-25 |
+  | Issue mapping | everywhere |
+
+- [ ] The §5.6 state machine satisfies "failed refreshes never extend grace".
+- [ ] Security-lead's original RLS dissent is preserved (threat-model.md §6, ADR D7).
+- [ ] Items not explicitly covered by the owner decision are confirmed or amended:
+  - `GET /api/v1/catalogue` and `GET /api/v1/session`;
+  - the `description` and `status` fields;
+  - the status-code table and its precedence (F01.md §5–§6);
+  - RISK-11 volume-inference residual;
+  - encrypted ID-token storage for the logout hint (RISK-14);
+  - ADR D8 (no outbox in F01).
+- [ ] Named humans are assigned to the risk-owner roles in risks.md.
+- [ ] No secrets, real data, private infrastructure or personal data appear in the files.
 
 ## Deployment
 
-Not applicable: documentation only. There is no configuration, migration, metric or rollout. **Rollback:** revert the commit.
+Documentation only: no configuration, migration, metric or rollout. **Rollback:** revert the merge commit.
 
 ## Remaining work
 
-### Blocking open questions (owner): three decisions, with recommended answers
+**Preconditions before A02 (#3) implementation:**
+1. A human reviews and merges this PR, and the owner records **A01 accepted** in docs/state.md. Agents do not mark acceptance.
+2. RISK-05: the repository administrator configures branch and tag protection, required checks, and CODEOWNERS for the CO paths. Proven by GATE (a)–(d) during A02.
+3. RISK-06: attestation that agent and CI runners are credential-free with restricted egress.
+4. Confirm or amend the items not explicitly covered above, especially those that affect A02:
+   - the status-code and error contract, which goes into `contracts/openapi.yaml`;
+   - D8.
+5. Assign named owners to the risk roles.
 
-1. **Stack and toolchain. Blocks A02.**
-   - Approve ADR-0001 D1 (Go + same-origin BFF in one binary + Vite React TS + PostgreSQL), D2 (pgx, sqlc, goose; migrator and app roles) and D4 (pinned Keycloak container with local TLS).
-   - *Recommended: approve.* Keep server-rendered Go templates as the fallback if A02 rejects the npm set.
-2. **F01 data and API contract. Blocks A04.**
-   - D3: UUID paths plus a display number. Accept RISK-11, the volume inference.
-   - X2: `reporter_principal_id` in place of "owner".
-   - X10: team = department, which fixes the field names.
-   - X4: an unmapped project is not rejected at intake.
-   - The added endpoints and fields: catalogue, session, description, status, reference, and a required Idempotency-Key.
-   - The status codes and precedence in F01.md §5–§6.
-   - D7: **accept RLS deferral** with SC-20.
-   - *Recommended: approve all as proposed.*
-3. **Session and revocation. Blocks A03.**
-   - D5: opaque `__Host-` SameSite=Strict session, 30 min idle / 12 h absolute, encrypted pre-auth cookie.
-   - D6: 5-minute single-flight refresh revalidation and a kill switch. Encrypted refresh-token storage is a trust-boundary change (RISK-14). Bounded grace on Keycloak outage, never exceeding the target (RISK-21).
-   - Name the identity owner for RISK-01.
-   - *Recommended: approve, with the 15-minute target as a configurable placeholder.*
+**Later:**
 
-### Human preconditions for A02 (actions, not decisions)
+| Item | When |
+|---|---|
+| A03 and A04 GitHub issue numbers | Before those branches |
+| ARCH-REQ-F02-RLS | Before the F02 permission model |
+| RISK-01 end-to-end suspension test | Before pilot |
+| RISK-22 back-channel logout evaluation | Before production |
 
-- RISK-05: GitHub protection and CODEOWNERS.
-- RISK-06: agent and CI isolation attestation.
-- RISK-19: confirm the issue numbers.
-
-### Can wait
-
-- Revocation target value (before pilot).
-- **RLS enablement** (F02 ADR).
-- Outbox and River (F05).
-- Reports query builder (F06).
-- Display prefix and Redmine namespace (F07).
-- Back-channel logout and MFA policy (before pilot).
-
-### Next issue
-
-A02 becomes eligible **only after** A01 is accepted by the owner, and its GitHub issue number must be supplied, not inferred.
-
-### Required human reviewers
+**Required human reviewers:**
 
 | Role | Covers |
 |---|---|
-| Product/engineering owner | ADR |
-| Security owner | Threat model, D5–D7 |
-| Identity administrator | RISK-01, RISK-13 |
+| Product Owner | Decisions |
+| Security owner | Threat model, §5.6–§5.8 |
+| Identity administrator | RISK-01, RISK-13, RISK-20, RISK-22 |
 | Repository administrator | RISK-05 |
+
+**Do not merge without independent human review.**

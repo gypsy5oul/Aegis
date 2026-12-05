@@ -83,3 +83,27 @@ Pass 2 confirmed that every pass-1 finding is fixed **in the files**. It raised 
 - A Stop hook asked four times for a commit and push. The lead declined each time, citing FIRST-SESSION.md and CLAUDE.md, until **the owner explicitly instructed** a commit and push to `ccr-82fdc3d9-x4bdv3`. This record and the planning files were committed under that instruction.
 - Security-lead and review-lead outputs mentioned `.claude/settings.json`, and the harness flagged those mentions. Both were treated as findings, not instructions. No `.claude` file was changed.
 - No GitHub issue was read, created or updated. The A01 ↔ #1 mapping remains owner-supplied and unverified.
+
+## 5. Product Owner independent architectural review of `514dcec` (2026-12-05)
+
+This review was made by the human Product Owner, not by an agent. The decisions are recorded in the ADR-0001 Decision record and in docs/state.md.
+
+| # | Owner finding | Disposition | Where |
+|---|---|---|---|
+| O1 | PostgreSQL has no `bytea(32)`. Use `bytea` with an explicit `octet_length` constraint. | Applied to `request_hash`, `id_hash` and `state_hash` | F01.md §4 |
+| O2 | Sequence-gap assumption wrong: any rolled-back transaction that consumed a value may leave a gap | Applied. The incorrect claim "only this race path burns a sequence value" (introduced when fixing review-lead M6) was **removed and is recorded here**. Display numbers are documented as non-contiguous and not commit-ordered, and are never used for counting or ordering. | F01.md §7; ADR D3 |
+| O3 | Define concurrent request behaviour during revalidation, refresh-token rotation failure and IdP outages | Applied: fresh / due / expired state machine, lease, backoff, hard cutoff, rotation-failure table, outage behaviour, revocation bound. Tests T-09c (revised), T-09d, T-09e. | F01.md §5.6; threat-model A-24, A-25 |
+| O4 | Structured, rate-limited security telemetry for denied access attempts | Applied: event list, fields, exclusions, per-key token bucket with suppression summaries, complete counters, non-blocking sink, no timing oracle. SC-24, T-42, RISK-23. | F01.md §5.7; threat-model A-26, §9 |
+| O5 | Explicitly separate application audit events from security events | Applied: separation contract and overlap rule. SC-25, T-43, RISK-25. | F01.md §5.8; foundation.md §5; threat-model §9 |
+| O6 | Issue mapping: A01 = #1, A02 = #3, F01 = #33 (owner-verified) | Applied in every file. RISK-19 narrowed to the A03 and A04 numbers. | all |
+
+Decision corrections the owner imposed, also applied:
+- Grace is measured from the last successful identity validation, and failed refreshes never extend it.
+- The maximum revocation target is 15 min.
+- Emergency revocation is mandatory.
+- Back-channel logout is evaluated before production (RISK-22).
+- An end-to-end Google suspension test is required before pilot (RISK-01).
+- RLS deferral is accepted for F01 only, with **ARCH-REQ-F02-RLS**.
+
+**History preserved:** sections 1–4 above, and security-lead's original RLS dissent (threat-model.md §6, ADR D7), are unchanged apart from added owner-decision labels.
+
