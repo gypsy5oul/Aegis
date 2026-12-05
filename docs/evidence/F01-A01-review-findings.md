@@ -186,3 +186,28 @@ The owner accepted the six findings of §5 as addressed. The owner gave the plan
 - `aegis_admin` loses its grant on the removed `revalidation_lease_id` column and gets none on the fencing columns.
 - The callback now reads the principal `FOR SHARE`, to order a login racing a suspension.
 - The PR draft's stale "lease 5 s" was corrected to 6 s.
+
+## 10. Security-lead independent review of Finding 1 (lease fencing), 2026-12-05
+
+**Scope:** owner Finding 1 only (F01.md §4, §5.6, §5.6.1, §5.9 as it interacts with fencing, T-09–T-09e and T-45–T-50; threat-model A-24, A-25, A-27, A-28). Read-only, at the working tree of `0e12597`. The reviewer had no shell, so for the re-review the lead supplied the exact `git diff` output.
+
+### 10.1 First review: verdict CHANGES REQUIRED (no High)
+
+| ID | Severity | Finding | Fix applied by the lead |
+|---|---|---|---|
+| S-1 | Medium | A holder that stalls **after** the IdP answers, with no other claimer, could commit M2 and serve past `t_send` + T. In addition, the time at which `$now` is read was unspecified. | M2 predicate adds `$now < $t_send + T − (refresh timeout + S)`. On 0 rows, discard the tokens and revoke with M4 (`validation_window_expired`), because the stored token is already consumed. `$now` is read immediately before each statement. T-45(vii). |
+| S-2 | Medium | The `token_unavailable` revocation was unfenced and missing from the mutation table. A stale holder whose key had been removed could revoke a newer generation committed under a new key. | New **M8**, fenced on the generation (not the epoch). §5.9 points to it. A null ciphertext from M1 is handled by M8. T-50(vi), T-49. |
+| S-3 | Low | Unfenced `subject_mismatch` contradicted I2 | Recorded as a **deliberate exception** in I2 and A-28 (integrity breach → fail closed). T-47(d). |
+| S-4 | Low | A fence stayed valid after release, so a duplicate handler could write twice. I6 assumed one send per claim. | F(me) adds `revalidation_lease_until IS NOT NULL` (single-use fence). No HTTP retries within a claim. M6 must be provably pre-send. T-45(vi), (viii). |
+| S-5 | Low | The principal join's READ COMMITTED semantics and the lock order were underspecified | Locking rules: `revoked_at` is the authoritative fence; no `principal` row locks in M1–M6 and M8; the kill switch revokes with its own `UPDATE … WHERE principal_id`. T-47(c) adds a blocked M1. |
+| S-6 | Low | The unfenced purge on a lagging replica could race M2 or the idle slide | Purge only rows expired by more than S. The idle slide requires both expiry times to be after `$now`. T-50(iii) adds a lagging-replica case. |
+| S-7 | Low | Test fidelity issues: (i) T-45 could not happen against a faithful IdP; (ii) interleaving row 1 was not tested; (iii) T-49 used a seed rather than exhaustive enumeration; (iv) hook exclusion relied on one check; (v) "zero the buffers" cannot be guaranteed in Go. | (i), (ii) Faithful IdP mode (rotation and reuse) and a separate permissive mode for database-only proof; T-45(v) is now interleaving row 1. (iii) T-49 enumerates exhaustively to the bound. (iv) Three checks: symbol check, `go version -m` build settings, and a startup assertion. (v) Reworded to "never persisted, logged or emitted". |
+
+Security-lead confirmed as sound:
+- M1–M6 fencing after a newer claim;
+- commits on an expired lease with an unchanged epoch (subject to S-1);
+- M5 racing a new claim, and the 2L wait limit;
+- M2 racing the kill switch;
+- the callback `FOR SHARE`;
+- the terminal-revocation trigger;
+- the content of `session.refresh_fenced`.
