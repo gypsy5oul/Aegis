@@ -17,8 +17,8 @@ In Claude Code check /model, /agents and the slash menu. Expect eight project ag
 
 ## Working rhythm
 1. Review the resulting foundation brief and decide the pilot scope. Record owner and decision in docs/state.md yourself. Keep proposed values labelled.
-2. Create a local feature branch from the reviewed baseline. Run /sd-build F01 after approval. Inspect every requested permission. Work on one slice per branch.
-3. Use /sd-review F01 in a fresh Opus session. Fix findings via /sd-build F01 and repeat review. Run /sd-close F01 for documentation and a draft pull request. Humans review, commit, push and merge.
+2. Create a local feature branch from the reviewed baseline. Run /sd-build F01 A02 after approval (milestone and item). Inspect every requested permission. Work on one slice per branch. Build, review and close are gated by scripts/sd_scope.py to that one item and its recorded issue. Its check-diff command enforces the item's declared permitted paths, which are declared in the evidence file and checked at review.
+3. Use /sd-review F01 A02 in a fresh Opus session. Fix findings via /sd-build F01 A02 and repeat review. Run /sd-close F01 A02 for documentation and a draft pull request. Humans review, commit, push and merge.
 4. Start subsequent sessions with /sd-resume. Use /sd-release pilot only when the candidate exists. These commands are interactive instructions. GitHub protection and independent people enforce approvals.
 5. Read docs/roadmap.md for order, docs/product.md for tests, docs/security.md for release criteria and docs/operations.md for CI and cutover.
 

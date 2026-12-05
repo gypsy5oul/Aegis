@@ -17,7 +17,8 @@ def meta(path):
 for p in ["CLAUDE.md", "FIRST-SESSION.md", "README.md", "docs/state.md",
           "docs/security.md", "docs/operations.md", "backend/CLAUDE.md",
           "web/CLAUDE.md", "deploy/CLAUDE.md", "templates/decision.md",
-          "templates/evidence.md", "templates/merge.md"]:
+          "templates/evidence.md", "templates/merge.md", "scripts/sd_scope.py",
+          "docs/issues.md"]:
     require(read(p).strip(), p)
 models = Counter()
 for p in (root / ".claude/agents").glob("*.md"):
@@ -30,7 +31,12 @@ require(models == Counter(opus=3, sonnet=4, haiku=1), models)
 for name in "plan build review close resume release".split():
     s = meta(".claude/skills/sd-" + name + "/SKILL.md")
     require(s["name"] == "sd-" + name and s["disable-model-invocation"] == "true", name)
+for name in "build review close".split():
+    path = ".claude/skills/sd-" + name + "/SKILL.md"
+    require(meta(path)["argument-hint"] == "<milestone> <item>", path)
+    require("scripts/sd_scope.py" in read(path), path)
+require("## Permitted paths" in read("templates/evidence.md"), "templates/evidence.md")
 for key, n, path in [("R",17,"docs/product.md"),("F",8,"docs/roadmap.md")]:
     ids = re.findall(r"^\| (" + key + r"\d\d) \|", read(path), re.M)
     require(ids == [f"{key}{i:02}" for i in range(1,n+1)], ids)
-print("PASS 8 agents, 6 workflows, 17 requirements, 8 slices and core files. Static checks only.")
+print("PASS 8 agents, 6 workflows (3 issue-scoped), 17 requirements, 8 slices and core files. Static checks only.")

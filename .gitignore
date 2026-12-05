@@ -11,3 +11,4 @@ coverage/
 *.dump
 *.kubeconfig
 local-data/
+__pycache__/
