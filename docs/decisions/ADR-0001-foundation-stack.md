@@ -99,8 +99,8 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 
 | Option | Assessment |
 |---|---|
-| **Revalidate every R = 5 min (owner-approved) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (a lease via compare-and-set), so parallel requests cannot double-refresh under token rotation. `invalid_grant`, a subject mismatch or a disabled user revokes the session. **Transport errors or Keycloak 5xx are tolerated only while now < H_eff = `last_validated_at` + 15 min − (refresh timeout + max clock skew), re-checked after every attempt. Failed attempts never extend this** (owner rule). After that the session is revoked and returns 401. Full concurrency, rotation-failure, kill-switch and outage behaviour: F01.md §5.6. | **Owner-approved 2026-12-05:** R = 5 min, T = 15 min, encrypted refresh-token storage, grace measured from the last successful validation and never extended by failures. **Proposed, not owner-approved:** the H_eff margin and skew guard, the lease and backoff mechanics, the refresh timeout, and subject-mismatch handling (F01.md §5.6). Fails closed within the target on any replica within the skew bound. A Keycloak outage longer than the grace period logs users out. |
-| Emergency revocation (kill switch) | **Mandatory (owner decision).** Proposed design (F01.md §5.6): suspend the principal, revoke all its sessions, and refuse re-login. It is an operator subcommand with no HTTP endpoint, audited with the operator as actor. |
+| **Revalidate every R = 5 min (owner-approved) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (a lease via compare-and-set). A lease can expire while its holder still runs, so **every refresh-related write is fenced** by (`revalidation_lease_epoch`, `session_generation`). A stale holder can never overwrite a newer generation, clear another worker's lease or revoke a validly refreshed session. Logout, the kill switch and subject mismatch stay unfenced so that revocation keeps precedence (F01.md §5.6.1; owner Finding 1 on `90bf961`). `invalid_grant`, a subject mismatch or a disabled user revokes the session. **Transport errors or Keycloak 5xx are tolerated only while now < H_eff = `last_validated_at` + 15 min − (refresh timeout + max clock skew), re-checked after every attempt. Failed attempts never extend this** (owner rule). After that the session is revoked and returns 401. Full concurrency, rotation-failure, kill-switch and outage behaviour: F01.md §5.6. | **Owner-approved 2026-12-05:** R = 5 min, T = 15 min, encrypted refresh-token storage, grace measured from the last successful validation and never extended by failures. **Proposed, not owner-approved:** the H_eff margin and skew guard, the lease, fencing and backoff mechanics, and subject-mismatch handling (F01.md §5.6–§5.6.1). **Provisional until integration testing (owner, 2026-12-05):** the refresh timeout, skew bound, lease length, backoff and poll interval. Fails closed within the target on any replica within the skew bound. A Keycloak outage longer than the grace period logs users out. |
+| Emergency revocation (kill switch) | **Mandatory (owner decision).** **Design approved by the owner on 2026-12-05** (F01.md §5.6): suspend the principal, revoke all its sessions, and block re-login until an explicit, audited reinstatement. It is an operator subcommand with no HTTP endpoint, audited with the operator as actor, and run under the least-privilege `aegis_admin` role (approved in principle; exact grants confirmed by T-40 in A03). |
 | OIDC back-channel logout | Near-instant, but a lost push fails open and it adds an inbound endpoint. Store `idp_sid` now. **Owner decision: evaluate before production** (RISK-22). |
 | Introspection on every request | Rejected (availability coupling). |
 
@@ -108,7 +108,7 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 - **Owner decision:** maximum revocation target T = 15 min and revalidation interval R = 5 min.
 - **Proposed (lead):** allow configuring R and T lower but never higher. Startup refuses R > 5 min, T > 15 min or R ≥ T (SC-26, T-44). Google Workspace suspension propagation through Keycloak **must be tested end to end before pilot** (RISK-01).
 - **Emergency session revocation (kill switch) is mandatory** (owner decision).
-- **Trust-boundary note:** storing encrypted refresh tokens in PostgreSQL is a new sensitive asset. **The owner approved it on 2026-12-05.** Storing the encrypted ID token for the logout hint (`id_token_ciphertext`, which contains personal data) is **not** explicitly covered and is **pending owner confirmation** (RISK-14).
+- **Trust-boundary note:** storing encrypted refresh tokens in PostgreSQL is a new sensitive asset. **The owner approved it on 2026-12-05.** Storing the encrypted ID token for the logout hint (`id_token_ciphertext`, which contains personal data) was **approved by the owner on 2026-12-05, subject to documented encryption-key management and retention**. That documentation is F01.md §5.9 (SC-27, T-50); it needs owner and security-owner confirmation before A03 merges (RISK-14).
 
 ### D7 Authorisation enforcement — **recommend: central policy + single scoped query; RLS prerequisites now, decision in F02**
 
@@ -185,7 +185,12 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 | D6 revocation | **Approved.** Revalidation every 5 min. Maximum revocation target 15 min. Encrypted server-side refresh-token storage. Mandatory emergency revocation. The grace period is calculated from the last successful identity validation, and failed refreshes never extend it. Back-channel logout to be evaluated before production. Google suspension propagation through Keycloak to be tested end to end before pilot. Concurrent behaviour must be defined; see F01.md §5.6. |
 | D7 authorisation | **Approved for F01 only:** RLS deferral with SC-20. **ARCH-REQ-F02-RLS** created. |
 | Also approved | Department-based routing (X10), idempotency keys (X5), and unmapped projects accepted into a visible queue (X4) |
-| D8 jobs and outbox | **Not addressed** by the owner, so it remains proposed |
+| D8 jobs and outbox | **Approved 2026-12-05** (second owner review, of `90bf961`): outbox deferred; no jobs in F01 |
+| F01 API contract | **Approved 2026-12-05:** the status and error contract including precedence (F01.md §5, §6), `GET /api/v1/catalogue`, `GET /api/v1/session`, and the ticket `description` and `status` fields |
+| Emergency revocation | **Approved 2026-12-05:** the principal-suspension design, blocking re-login until explicit reinstatement, and the least-privilege `aegis_admin` role **in principle** |
+| RISK-24 | **Accepted 2026-12-05:** re-authentication is required following a lost rotated refresh-token response |
+| ID-token storage | **Approved 2026-12-05, subject to** documented encryption-key management and retention (F01.md §5.9) |
+| Operational values | **Provisional until integration testing** (refresh timeout, skew, lease, backoff, poll interval, telemetry budgets, purge interval, DB timeouts) |
 
 **Additional owner findings, all applied** (see `docs/evidence/F01-A01-review-findings.md` §5):
 1. bytea length constraint.
@@ -195,17 +200,18 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 5. Separation of audit events and security events.
 6. Issue mapping: A01 = #1, A02 = #3, F01 tracking = #33.
 
-**Not explicitly covered by the decision.** These remain proposed until confirmed in the PR review:
-- the added `GET /api/v1/catalogue` and `GET /api/v1/session` endpoints;
-- the `description` and `status` fields;
-- the status-code table and its precedence;
-- the residual volume inference from references (RISK-11);
-- encrypted ID-token storage for the logout hint (part of the D5 session design; RISK-14);
-- the kill switch as principal suspension with refused re-login (security-lead H-2), run as an operator subcommand under a new least-privilege `aegis_admin` DB role and credential, which is a trust-boundary item;
-- RISK-24 acceptance;
-- proposed operational values (refresh timeout, skew, lease, backoff, telemetry budgets);
-- D8;
-- named humans for the risk-owner roles.
+**Second owner review (2026-12-05, of `90bf961`).** The six earlier findings were accepted as addressed. The planning package has **conditional approval**, subject to three further findings, all applied in this PR (see `docs/evidence/F01-A01-review-findings.md` §9–§10):
+1. **Refresh lease race:** fencing semantics for every refresh-related mutation, plus deterministic tests T-45–T-49 (F01.md §5.6.1; security-lead review in findings §10).
+2. **GitHub protection bootstrap:** pre-A02 governance separated from controls that can only be activated and verified during A02 ([github-governance.md](../plan/github-governance.md)). No settings were changed by agents.
+3. **Workflow scope:** proposal [TOOL-001](../proposals/TOOL-001-issue-scoped-workflows.md) for `/sd-build F01 A02`-style commands. `.claude` is not changed in this PR.
+
+**Still not explicitly covered by an owner decision.** These remain proposed:
+- the residual volume inference from references (RISK-11, needed before the A04 contract freeze);
+- the fencing design itself (F01.md §5.6.1), which answers Finding 1 and awaits the owner's re-review;
+- the key-management and retention design (F01.md §5.9), which is the condition attached to the ID-token approval;
+- the GitHub governance plan and TOOL-001;
+- the exact `aegis_admin` grants (approved in principle);
+- named humans for the risk-owner roles and for the reviewer and code-owner roles (github-governance.md P0-7).
 
 | Field | Value |
 |---|---|
@@ -217,5 +223,6 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 - The Keycloak version cannot support the required checks (revisit D4/D6).
 - **ARCH-REQ-F02-RLS** comes due (revisit D7).
 - F05 jobs design (revisit D8).
-- Any change to session or token storage (revisit D5/D6).
+- Any change to session or token storage, or to the encryption-key design (revisit D5/D6).
+- Integration testing changes a provisional operational value (record it; revisit D6 if a bound is affected).
 - The back-channel logout evaluation before production (revisit D6).

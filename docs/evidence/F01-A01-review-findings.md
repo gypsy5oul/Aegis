@@ -161,3 +161,28 @@ Non-blocking Lows, applied in the final planning commit:
 
 RISK-01 remains a pilot blocker.
 
+
+## 9. Product Owner second architectural review of `90bf961` (2026-12-05)
+
+The owner accepted the six findings of §5 as addressed. The owner gave the planning package **conditional approval**, subject to three further findings. The owner also recorded the additional decisions listed in ADR-0001 "Decision record" and docs/state.md.
+
+| Finding | Owner requirement (summarised) | Disposition |
+|---|---|---|
+| 1. Refresh lease race (F01.md §5.6) | The assumption "concurrent refresh winners are impossible" is too strong when leases expire. Define fencing for every refresh-related mutation: success, timeout, transport failure, `invalid_grant`, lease release and revocation. A stale holder must never overwrite a newer generation or clear another worker's lease. Add deterministic tests for an expired holder resuming after another replica's successful refresh. Preserve emergency-revocation precedence. | **Applied.** F01.md §4: `session_generation`, `revalidation_lease_epoch`, terminal-revocation trigger; `revalidation_lease_id` removed. §5.6.1: fencing predicate F(me), mutations M1–M7, invariants I1–I6, interleaving table, cancellation rule. The "Concurrent winners: impossible" row was replaced, and the earlier claim is acknowledged as too strong. Tests T-45 (the owner's required case, five outcomes plus release), T-46, T-47 (revocation precedence), T-48 (Expired-state waiters) and T-49 (interleaving enumeration). Threat A-28, RISK-26, foundation.md §6, ADR D6. Independent security-lead review: §10. |
+| 2. GitHub protection bootstrap | Resolve the circularity between "required checks before A02" and "CI created in A02". Separate pre-A02 governance from controls that can only be activated and verified in A02. Document the administrator actions. Do not change settings. | **Applied.** New `docs/plan/github-governance.md`. RISK-05 split into RISK-05a (Phase 0, A02 precondition) and RISK-05b (activation and GATE, blocks A02 closure). GATE gains case (e), a missing required check. CODEOWNERS moves to Phase 0, since it may name paths that do not exist yet. One **read-only** API observation was recorded: `main` is unprotected and has no rulesets. **No setting was changed.** |
+| 3. Claude workflow scope | Prepare a separate tooling proposal for `/sd-build F01 A02`, `/sd-review F01 A02` and `/sd-close F01 A02`, each restricted to the named issue. Do not modify `.claude` in this PR. | **Applied as a proposal only.** `docs/proposals/TOOL-001-issue-scoped-workflows.md`. `git diff 90bf961 -- .claude` is empty. RISK-27 records adoption or waiver as an A02-start precondition. |
+
+**Additional decisions applied:**
+- API status and error contract, catalogue and session endpoints, and the `description` and `status` fields are marked approved.
+- D8 is marked approved.
+- The kill-switch design and `aegis_admin` are marked approved, the latter in principle.
+- RISK-24 is accepted. It is no longer a blocker, and it now also covers the stale-holder rotation case.
+- ID-token storage is marked approved subject to F01.md §5.9 (new: AES-256-GCM with associated data, key ring and rotation, compromise removal, nulling on revocation, purge after passive expiry; SC-27, T-50, threat A-29).
+- Every operational value is labelled provisional until integration testing.
+
+**Lead's own corrections found while applying Finding 1:**
+- The rotation-failure table said "affects 0 rows → 401 in every state". Under fencing, a 0-row write caused by a newer generation re-evaluates instead. The row was split.
+- M1 and M2 now also require the session to be within idle and absolute expiry, so that a resumed holder cannot write ciphertexts that the §5.9 purge has just cleared.
+- `aegis_admin` loses its grant on the removed `revalidation_lease_id` column and gets none on the fencing columns.
+- The callback now reads the principal `FOR SHARE`, to order a login racing a suspension.
+- The PR draft's stale "lease 5 s" was corrected to 6 s.

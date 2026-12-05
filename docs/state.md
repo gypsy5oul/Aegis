@@ -1,10 +1,10 @@
 # Delivery ledger
-Current phase: F01/A01 owner decisions recorded (2026-12-05), corrections applied, planning PR awaiting independent human review — A01 not yet accepted
+Current phase: F01/A01 planning package has **conditional** owner approval (second review of `90bf961`, 2026-12-05); Findings 1–3 applied; PR #41 awaiting the owner's re-review — A01 not yet accepted
 Accepted slices: none
-Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). D8 not addressed. See the entry of that date.
+Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date.
 Current baseline: docs/product.md v1
 Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
-Next: human review and merge of the planning PR, then the owner records A01 accepted; complete the A02 (#3) preconditions; then /sd-build F01 scoped to A02 in a fresh session
+Next: owner re-review of PR #41 (Findings 1–3); human merge; the owner records A01 accepted; the administrator completes Phase 0 of docs/plan/github-governance.md; TOOL-001 adopted or waived; then `/sd-build F01 A02` (if TOOL-001 is adopted) or `/sd-build F01` scoped to A02 (#3) in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
 
@@ -143,3 +143,43 @@ A02 (#3), after A01 is accepted and the preconditions in `docs/plan/A01-pr-draft
 
 `/sd-build F01`, scoped to A02, in a fresh Opus session, on a new branch for issue #3.
 
+## 2026-12-05: F01/A01 second owner review (of `90bf961`) and corrections
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3` (PR #41 into `main`) |
+| Base of this update | `90bf961` |
+| Scope | Documentation only. No `.claude` change, no GitHub setting change, no application code. |
+
+### Owner decisions (recorded by the lead; made by the Product Owner)
+
+| Item | Decision |
+|---|---|
+| Earlier findings 1–6 | Accepted as addressed |
+| Planning package | **Conditional approval**, subject to Findings 1–3 below |
+| F01 API status and error contract; `GET /api/v1/catalogue`; `GET /api/v1/session`; `description` and `status` fields | Approved |
+| D8 | Outbox deferral approved |
+| Emergency revocation | Principal-suspension design approved, including blocking re-login until explicit reinstatement. Least-privilege `aegis_admin` role approved **in principle**. |
+| RISK-24 | Accepted: re-authentication is required after a lost rotated refresh-token response |
+| Encrypted ID-token storage | Approved **subject to** documented encryption-key management and retention (now F01.md §5.9) |
+| Operational timeout values | Provisional until integration testing |
+
+### Findings and how they were applied
+
+| Finding | Applied in |
+|---|---|
+| 1. Refresh lease race | F01.md §4 (`session_generation`, `revalidation_lease_epoch`, terminal-revocation trigger) and §5.6.1 (fenced mutations M1–M7, invariants I1–I6, interleavings); tests T-45–T-49; threat-model A-28; RISK-26. Reviewed independently by security-lead (review findings §10). |
+| 2. GitHub protection bootstrap | New `docs/plan/github-governance.md` (Phase 0 before A02, Phase 1 activation in A02, Phase 2 GATE verification). RISK-05 split into RISK-05a/05b. GATE gains case (e). **No setting was changed by an agent.** Read-only observation: `main` unprotected, no rulesets. |
+| 3. Workflow scope | New proposal `docs/proposals/TOOL-001-issue-scoped-workflows.md`. `.claude` unchanged. RISK-27. |
+
+### Remaining blockers
+
+See review findings §11 and `docs/plan/A01-pr-draft.md` "Remaining work".
+
+### Acceptance
+
+A01 is **not accepted**. Not merged. No issue closed. No implementation started.
+
+### Exact next command
+
+None for agents until the owner re-reviews PR #41. After merge, A01 acceptance, Phase 0 and a TOOL-001 decision: `/sd-build F01 A02` (with TOOL-001) or `/sd-build F01` scoped to A02 (#3), in a fresh Opus session on a new branch.
