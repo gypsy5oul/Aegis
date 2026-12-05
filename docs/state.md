@@ -284,3 +284,15 @@ Actual human decisions, recorded by the delivery lead. Documentation only, on `c
 Checks: none beyond `scripts/check_kit.py` (documentation only). Owner-reported: PR #42 and PR #43 combined in an isolated repository, 94 tests passed, and the original TOOL-002 reproduction was blocked.
 
 Next: a human merges PR #42 and PR #43; the administrator applies Phase 0 under §2a; then `/sd-build F01 A02` in a fresh session.
+
+## 2026-12-05: A02 brief prepared (not started)
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3`, fast-forwarded to `main` `8f79166` (PR #42 and PR #43 merged by a human) |
+| Verified | PR #41, #42 and #43 are merged and both PR heads are ancestors of `main`; `Accepted slices: F01/A01`; 94 tests OK; `check_kit.py` PASS; `sd_scope.py build F01 A02` PASS on a test branch (issue 3, predecessor F01/A01) |
+| Output | `docs/plan/A02-brief.md`, a proposal for owner review. No implementation, installs or setting changes. |
+| Agents | Delivery lead only. No agent review of the brief; the owner's independent review is requested instead. Recorded as a skipped check. |
+| Open | Phase 0, decision D-A, the RISK-06 attestation, the central Keycloak version, the pilot PostgreSQL major, and the dependency approvals (brief §7). Live status is tracked outside the repository. |
+| Next | The owner reviews the brief and closes the §7 prerequisites. Then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session. |
+
