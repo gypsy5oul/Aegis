@@ -7,7 +7,7 @@
 | Branch | `chore/tool-001-issue-scoped-workflows` (shipped in the TOOL-001 PR, on the owner's instruction) |
 | Base | `9325914` (TOOL-001, rebuilt on `main` `4b65aa8`) |
 | Commits | Round 1: `89395da` (tests, red), `66ea2dc` (fix). Round 2: `ef2c6f1` (tests, red), `a6085e5` (fix). |
-| Reviewers | Agent: security-lead, a focused review (see Review). Human: pending. |
+| Reviewers | Agent: security-lead, a focused review in two rounds (see Review). Human: pending. |
 
 ## Defect
 
@@ -57,7 +57,7 @@ security-lead reviewed `66ea2dc` and returned **CHANGES REQUIRED**. The lead rep
 | F4 | Low | No test pinned the owner's `--cached` command, and the attribution in the table above was wrong. | Test added; table corrected | `test_staged_diff_against_trusted_base_is_called` |
 | F5 | Low | The caller's `GIT_INDEX_FILE` and other `GIT_*` variables could steer git, and a tag named `main` could steer the base. | git runs without `GIT_*` variables and with `core.untrackedCache=false`. The merge-base is taken against `refs/heads/main`. | `test_git_index_file_env_ignored`, `test_main_tag_does_not_steer_base` |
 
-**Accepted deviation:** the owner's `--cached` command keeps its exact form, with no `--ignore-submodules` flag. `-c diff.ignoreSubmodules=none` on every git call covers it, and the GITLINK check does not depend on any diff.
+**Accepted deviation:** the owner's `--cached` command keeps its exact form, with no `--ignore-submodules` flag. A per-submodule `submodule.<name>.ignore` setting may still hide a gitlink from that one call, since only the command-line flag overrides it; the `-c diff.ignoreSubmodules=none` setting does not. The gap is covered by two other checks: the GITLINK check, which does not use any diff, and the base-to-working-tree diff, which carries `--ignore-submodules=none` and also lists staged gitlinks. security-lead accepted the deviation on that basis.
 
 **Operating note:** ignored `__pycache__` files under `scripts/tests/` are now PROTECTED. This fails closed, because an unchecked `.pyc` could stand in for a test module. Run the suite with `python3 -B` or `PYTHONDONTWRITEBYTECODE=1`.
 
@@ -75,11 +75,24 @@ security-lead reviewed `66ea2dc` and returned **CHANGES REQUIRED**. The lead rep
 
 ## Review
 
-REVIEW_PLACEHOLDER
+| Round | Candidate | Reviewer | Verdict |
+|---|---|---|---|
+| 1 | `66ea2dc` | security-lead (focused) | **CHANGES REQUIRED**: F1 High, F2 and F3 Medium, F4 and F5 Low. See Round 2 above. |
+| 2 | `a6085e5` | security-lead (focused re-review) | **ACCEPTABLE.** F1, F2, F3 and F5 closed; F4 test added; deviation accepted; no new High or Critical. |
+
+Optional tightenings suggested in round 2 were **not applied**. They are recorded here instead, to avoid another review cycle:
+- assert the reject reason in `test_staged_state_deletion_fails_closed`;
+- assert the `NESTED-REPO` label in `test_untracked_nested_repo_rejected`;
+- assert `PROTECTED CLAUDE.md` for the real-base case of `test_main_tag_does_not_steer_base`.
+
+The reviewer had read-only tools and ran nothing. The lead ran every command in Verification.
 
 ## Residual risks (recorded, not fixed)
 
 - `check-diff` checks the net tree at a single moment. A protected change that is committed and then reverted stays in history, and `git stash pop` after a PASS brings changes back. A CI job running against the protected `origin/main` covers both (proposed for A02).
+- A nested repository inside an **ignored** directory is not listed: git does not descend into it. Nothing in it can be committed except a gitlink, which GITLINK rejects. The exposure is local, and no wider than instruction files outside the repository, which this repository-scoped gate never sees. A possible later fix is a filesystem walk for `.git`, `.claude`, `CLAUDE.md` and `CLAUDE.local.md`.
+- False alarms that fail closed: an ignored `CLAUDE.md`, `.claude/` or `.gitignore` inside installed dependencies, such as `node_modules/` or a virtualenv's self-ignoring `.gitignore`, now trips the gate. Review this before A02 brings in web dependencies.
+- The gate removes every `GIT_*` variable, so it cannot be used as a pre-commit hook as it stands: during a partial commit, git supplies a temporary `GIT_INDEX_FILE`. It is not used as a hook today.
 - The TOOL-001 residual risks still apply: the check is a local guard rail, local refs can be moved, and skip-worktree and assume-unchanged are not covered.
 
 ## Operations

@@ -66,7 +66,7 @@
 |---|---|---|---|---|
 | Failing baseline | `python3 -m unittest discover -s scripts/tests`, before the script existed | All tests fail | Ran 53 tests, failures=68 (subtests counted); every failure was the missing file | PASS (red first) |
 | Suite | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests` | All tests pass | Ran 77 tests, OK | PASS |
-| Suite with TOOL-002 | Same | All tests pass | Ran 83 tests, OK (6 TOOL-002 tests; see [TOOL-002.md](TOOL-002.md)) | PASS |
+| Suite with TOOL-002 | Same | All tests pass | Ran 94 tests, OK (17 TOOL-002 tests in two rounds; see [TOOL-002.md](TOOL-002.md)) | PASS |
 | Kit | `python3 scripts/check_kit.py` | PASS | `PASS 8 agents, 6 workflows (3 issue-scoped), 17 requirements, 8 slices and core files. Static checks only.` | PASS |
 | Real repository | `python3 scripts/sd_scope.py build F01 A02` | REJECT until A01 is accepted on `main` | `REJECT predecessor F01/A01 not accepted` (exit 2) | PASS |
 | Malformed input | `python3 scripts/sd_scope.py build F01 'A02;id'` | REJECT, without echoing the input | `REJECT item token <invalid>; expected A[0-9]{2}` (exit 2) | PASS |
