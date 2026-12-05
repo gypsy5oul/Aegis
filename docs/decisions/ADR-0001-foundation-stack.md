@@ -207,7 +207,7 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 
 **Still not explicitly covered by an owner decision.** These remain proposed:
 - the residual volume inference from references (RISK-11, needed before the A04 contract freeze);
-- the fencing design itself (F01.md §5.6.1), which answers Finding 1 and awaits the owner's re-review;
+- the fencing design itself (F01.md §5.6.1), which answers Finding 1 and awaits the owner's re-review, **including the deliberate exception that a stale holder's `subject_mismatch` revokes unfenced** (and can therefore clear another worker's live lease; security-lead S-3/S-8 review);
 - the key-management and retention design (F01.md §5.9), which is the condition attached to the ID-token approval;
 - the GitHub governance plan and TOOL-001;
 - the exact `aegis_admin` grants (approved in principle);

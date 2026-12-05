@@ -211,3 +211,31 @@ Security-lead confirmed as sound:
 - the callback `FOR SHARE`;
 - the terminal-revocation trigger;
 - the content of `session.refresh_fenced`.
+
+### 10.2 Targeted re-review of the S-1 to S-7 fixes (commit `eb37205`): verdict CHANGES REQUIRED (Low only)
+
+The lead supplied the exact `git diff 0e12597` output. Dispositions:
+
+| ID | Disposition |
+|---|---|
+| S-1 | Resolved |
+| S-2 | Partial (see S-8) |
+| S-3 | Resolved as a documented exception. It departs from the owner's literal "never clear another worker's lease", so it **needs explicit owner acceptance**. An agent cannot decide it. |
+| S-4 | Resolved |
+| S-5 | Resolved |
+| S-6 | Partial (see S-9) |
+| S-7 | Resolved, with a remaining inconsistency (see S-10) |
+
+New findings. Every remaining issue fails closed.
+
+| ID | Severity | Finding | Fix applied by the lead |
+|---|---|---|---|
+| S-8 | Low (breaks the literal owner requirement) | M8 was fenced on the generation only. A stale claimer at (e, g) whose decrypt failed, for example during a key-ring rollout, could revoke the session and clear a newer claimer's live lease at (e+1, g). | M8 now uses the full F(me). Interleaving row and T-50(vii) added. |
+| S-9 | Low | Two replicas can differ by 2S, not S. The S purge margin could cause a false `token_unavailable` revocation and a false critical event. | Margin set to 2S. The clock text is corrected. T-50(iii) runs the purger at +S and the lagging replica at −S. |
+| S-10 | Low | M6's 0-row branch emitted no event, although T-45(vi) expected one. The cancellation paragraph omitted M7 and M8. An expiry was mislabelled as "stale". | M6 now emits the event. The paragraph now includes M7 and M8. `refresh_fenced` carries `reason` = `stale_fence`, `released` or `session_expired`. |
+
+Confirmed as sound:
+- the M2 time term with its M4 fallback;
+- single-use fences combined with the unclaimed late commit;
+- the idle-slide condition;
+- the kill-switch paths.
