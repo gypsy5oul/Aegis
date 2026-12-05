@@ -691,6 +691,82 @@ class CheckDiffRejectTests(ScopeTestCase):
         self.assert_pass(self.check(root))
 
 
+class StagedOnlyTests(ScopeTestCase):
+    """TOOL-002: changes that exist only in the index must be detected."""
+
+    def setUp(self):
+        super().setUp()
+        self.orig = "rules\n"
+
+    def repo(self, extra=None):
+        files = {"CLAUDE.md": self.orig, "README.md": "readme\n"}
+        files.update(extra or {})
+        return self.make_repo(evidence=ev("src/a02/*"), extra=files)
+
+    def check(self, root):
+        return self.run_script(root, "check-diff", "F01", "A02",
+                               "--base", self.base)
+
+    def staged(self, root):
+        return git(root, "diff", "--cached", "--name-only",
+                   "--no-renames").splitlines()
+
+    def test_staged_protected_modification_restored_worktree(self):
+        root = self.repo()
+        write(root, "CLAUDE.md", "tampered\n")
+        git(root, "add", "CLAUDE.md")
+        write(root, "CLAUDE.md", self.orig)
+        self.assertEqual(self.staged(root), ["CLAUDE.md"])
+        # worktree matches base, so a worktree-vs-base diff is empty
+        self.assertEqual(git(root, "diff", "--name-only", self.base), "")
+        self.assertEqual(git(root, "diff", "--name-only"), "CLAUDE.md")
+        self.assert_reject(self.check(root), "PROTECTED CLAUDE.md")
+
+    def test_staged_protected_deletion_restored_worktree(self):
+        root = self.repo()
+        git(root, "rm", "-q", "--cached", "CLAUDE.md")
+        write(root, "CLAUDE.md", self.orig)
+        self.assertEqual(self.staged(root), ["CLAUDE.md"])
+        self.assertTrue(os.path.exists(os.path.join(root, "CLAUDE.md")))
+        self.assert_reject(self.check(root), "PROTECTED CLAUDE.md")
+
+    def test_staged_protected_rename(self):
+        root = self.repo()
+        git(root, "mv", "CLAUDE.md", "src/a02/notes.md")
+        os.remove(os.path.join(root, "src/a02/notes.md"))
+        write(root, "CLAUDE.md", self.orig)
+        self.assertIn("CLAUDE.md", self.staged(root))
+        self.assertIn("src/a02/notes.md", self.staged(root))
+        self.assertFalse(
+            os.path.exists(os.path.join(root, "src/a02/notes.md")))
+        self.assert_reject(self.check(root), "PROTECTED CLAUDE.md")
+
+    def test_staged_out_of_scope_modification_restored_worktree(self):
+        root = self.repo()
+        write(root, "README.md", "changed\n")
+        git(root, "add", "README.md")
+        write(root, "README.md", "readme\n")
+        self.assertEqual(self.staged(root), ["README.md"])
+        self.assertEqual(git(root, "status", "--porcelain"), "MM README.md")
+        self.assert_reject(self.check(root), "OUT-OF-SCOPE README.md")
+
+    def test_staged_in_scope_change_passes(self):
+        root = self.repo()
+        write(root, "src/a02/app.txt", "app\n")
+        git(root, "add", "src/a02/app.txt")
+        self.assertEqual(self.staged(root), ["src/a02/app.txt"])
+        self.assert_pass(self.check(root))
+
+    def test_staged_in_scope_change_restored_worktree_passes(self):
+        root = self.repo()
+        write(root, "src/a02/app.txt", "app\n")
+        git(root, "add", "src/a02/app.txt")
+        os.remove(os.path.join(root, "src/a02/app.txt"))
+        self.assertEqual(self.staged(root), ["src/a02/app.txt"])
+        self.assertFalse(os.path.exists(os.path.join(root, "src/a02/app.txt")))
+        self.assert_pass(self.check(root))
+
+
 class ImportTests(unittest.TestCase):
     def test_only_stdlib_imports(self):
         self.assertTrue(os.path.isfile(SCRIPT), "scripts/sd_scope.py missing")
