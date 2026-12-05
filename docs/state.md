@@ -1,9 +1,223 @@
 # Delivery ledger
-Current phase: foundation planning pending
+Current phase: F01/A01 foundation architecture accepted **in principle** by the owner (re-review of `9fb8430`, 2026-12-05); Final Decisions 1–2 applied; PR #41 awaiting the owner's final confirmation — A01 not yet accepted
 Accepted slices: none
-Owner approvals: none
+Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date.
 Current baseline: docs/product.md v1
-Proposed stack: Go, React TypeScript and PostgreSQL
-Next: FIRST-SESSION.md or /sd-plan
+Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
+Next: owner re-review of PR #41 (Findings 1–3); human merge; the owner records A01 accepted; the administrator completes Phase 0 of docs/plan/github-governance.md; TOOL-001 adopted or waived; then `/sd-build F01 A02` (if TOOL-001 is adopted) or `/sd-build F01` scoped to A02 (#3) in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
+
+## 2026-12-05: F01/A01 foundation planning session
+
+### Session facts
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3` (mandated by the session environment; README suggests `plan/foundation`) |
+| Base | `85f8858a57ac0643c086e87b566417c3396fd814`, clean tree |
+| Scope | A01 "Approve architecture and threat model" (R01, R02, R03). GitHub #1 is the owner-supplied mapping and was **not verified remotely**. |
+| Mode | Planning only. No application code, installs or external contact. Committed and pushed to `ccr-82fdc3d9-x4bdv3` **on the owner's explicit instruction** after planning completed. That instruction authorised the push only; it is not an approval of any decision. |
+
+### Agents used (actual)
+
+| Agent | What it did |
+|---|---|
+| architecture-lead | Read-only |
+| security-lead | Read-only and independent, given the same baseline |
+| test-engineer | Plan-only: no writes, no execution |
+| review-lead | Pass 1: BLOCK (2 blockers, 8 majors). Pass 2: READY FOR HUMAN REVIEW (10 minors, applied by the lead) |
+| docs-editor | Wrote the operator-summary draft |
+
+- No agent was unavailable.
+- Writer agents (api-engineer, web-engineer, platform-engineer) were deliberately not used.
+
+### Proposed decisions (not approved)
+
+- ADR-0001 D1–D8.
+- Three blocking decisions, listed with recommended answers in `docs/plan/A01-pr-draft.md`:
+  1. stack and toolchain (blocks A02);
+  2. F01 data and API contract (blocks A04);
+  3. session and revocation (blocks A03).
+- The security-lead dissent on deferring RLS is recorded in `docs/plan/threat-model.md` §6.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `scripts/check_kit.py` pre-change | PASS |
+| `scripts/check_kit.py` post-change | See `docs/evidence/F01-A01.md` |
+| Tests, scans | NOT RUN (none exist yet; effect recorded in the evidence file) |
+| Outstanding failures | none |
+
+### Evidence and paths
+
+- `docs/plan/foundation.md`
+- `docs/plan/F01.md`
+- `docs/plan/threat-model.md`
+- `docs/plan/risks.md`
+- `docs/plan/operator-summary.md`
+- `docs/plan/A01-pr-draft.md`
+- `docs/decisions/ADR-0001-foundation-stack.md`
+- `docs/evidence/F01-A01.md`
+- `docs/evidence/F01-A01-review-findings.md`
+
+### Remaining questions (owner)
+
+- The three blocking decisions.
+- Named humans for every risk owner role.
+- RISK-11 volume residual.
+- RISK-14 and RISK-21.
+- Confirm the A01 ↔ #1 mapping and supply issue numbers for A02–A04.
+- Human preconditions RISK-05 (GitHub protection) and RISK-06 (agent and CI isolation).
+
+### Next eligible issue
+
+A02, **only after** A01 is accepted by the owner. Its issue number has not been supplied.
+
+### Exact next command after approval
+
+`/sd-build F01`, scoped to A02, on a new feature branch, in a fresh Opus session.
+
+### Owner approvals for this entry
+
+none (to be recorded by a human)
+
+## 2026-12-05: Product Owner decisions on F01/A01 (recorded by the lead)
+
+The decisions below are **human decisions** stated by the session's human owner, acting as Product Owner, after an independent architectural review of commit `514dcec`. The lead only recorded them.
+
+| Field | Value |
+|---|---|
+| Issues (owner-verified) | F01 tracking #33, A01 #1, A02 #3 |
+| Branch | `ccr-82fdc3d9-x4bdv3` |
+| Base | `85f8858` |
+| Reviewed plan | `514dcec` |
+
+### Approved
+
+| Item | Decision |
+|---|---|
+| ADR-0001 D1, D2, D4 | Approved |
+| Contract | UUID identifiers, human-readable references, `reporter_principal_id`, department-based routing, idempotency keys, unmapped projects accepted into a visible queue |
+| D7 | RLS deferral for **F01 only**. ARCH-REQ-F02-RLS: architecture review of RLS before the F02 multi-team permission model is finalised. |
+| D5 / D6 | Opaque server-side session; idle 30 min; absolute 12 h; revalidation 5 min; maximum revocation 15 min; encrypted server-side refresh tokens; mandatory emergency revocation. Grace is measured from the last successful identity validation, and failed refreshes never extend it. Back-channel logout evaluated before production. Google suspension propagation through Keycloak tested end to end before pilot. |
+
+**Not addressed** (remain proposed):
+- D8;
+- the kill switch as principal suspension;
+- RISK-24;
+- proposed operational values;
+- the catalogue and session endpoints;
+- the `description` and `status` fields;
+- the status-code table;
+- RISK-11 residual;
+- ID-token storage for the logout hint;
+- named risk owners.
+
+### Owner findings and corrections
+
+Findings 1–6 were applied: bytea `octet_length`, sequence gaps, concurrent revalidation behaviour, rate-limited security telemetry, audit vs security separation, and the issue mapping. See `docs/evidence/F01-A01-review-findings.md` §5–§6.
+
+### Agents used in this update
+
+security-lead, read-only review of the security design delta. Verdict CHANGES REQUIRED (H-1, H-2, M-1 to M-4); the lead fixed the text; security-lead re-reviewed it. Results in review findings §6 and §7.
+
+### Checks
+
+`scripts/check_kit.py`. Results and timestamps are in `docs/evidence/F01-A01.md`.
+
+### Commit, push and PR
+
+Authorised by the owner. The PR is from `ccr-82fdc3d9-x4bdv3` into `main`. **Not merged. No issue closed. No implementation started.**
+
+### Acceptance
+
+A01 is **not accepted**. The owner records acceptance after human review and merge.
+
+### Next eligible issue
+
+A02 (#3), after A01 is accepted and the preconditions in `docs/plan/A01-pr-draft.md` are met.
+
+### Exact next command
+
+`/sd-build F01`, scoped to A02, in a fresh Opus session, on a new branch for issue #3.
+
+## 2026-12-05: F01/A01 second owner review (of `90bf961`) and corrections
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3` (PR #41 into `main`) |
+| Base of this update | `90bf961` |
+| Scope | Documentation only. No `.claude` change, no GitHub setting change, no application code. |
+
+### Owner decisions (recorded by the lead; made by the Product Owner)
+
+| Item | Decision |
+|---|---|
+| Earlier findings 1–6 | Accepted as addressed |
+| Planning package | **Conditional approval**, subject to Findings 1–3 below |
+| F01 API status and error contract; `GET /api/v1/catalogue`; `GET /api/v1/session`; `description` and `status` fields | Approved |
+| D8 | Outbox deferral approved |
+| Emergency revocation | Principal-suspension design approved, including blocking re-login until explicit reinstatement. Least-privilege `aegis_admin` role approved **in principle**. |
+| RISK-24 | Accepted: re-authentication is required after a lost rotated refresh-token response |
+| Encrypted ID-token storage | Approved **subject to** documented encryption-key management and retention (now F01.md §5.9) |
+| Operational timeout values | Provisional until integration testing |
+
+### Findings and how they were applied
+
+| Finding | Applied in |
+|---|---|
+| 1. Refresh lease race | F01.md §4 (`session_generation`, `revalidation_lease_epoch`, terminal-revocation trigger) and §5.6.1 (fenced mutations M1–M7, invariants I1–I6, interleavings); tests T-45–T-49; threat-model A-28; RISK-26. Reviewed independently by security-lead (review findings §10). |
+| 2. GitHub protection bootstrap | New `docs/plan/github-governance.md` (Phase 0 before A02, Phase 1 activation in A02, Phase 2 GATE verification). RISK-05 split into RISK-05a/05b. GATE gains case (e). **No setting was changed by an agent.** Read-only observation: `main` unprotected, no rulesets. |
+| 3. Workflow scope | New proposal `docs/proposals/TOOL-001-issue-scoped-workflows.md`. `.claude` unchanged. RISK-27. |
+
+### Remaining blockers
+
+See review findings §11 and `docs/plan/A01-pr-draft.md` "Remaining work".
+
+### Acceptance
+
+A01 is **not accepted**. Not merged. No issue closed. No implementation started.
+
+### Exact next command
+
+None for agents until the owner re-reviews PR #41. After merge, A01 acceptance, Phase 0 and a TOOL-001 decision: `/sd-build F01 A02` (with TOOL-001) or `/sd-build F01` scoped to A02 (#3), in a fresh Opus session on a new branch.
+
+## 2026-12-05: F01/A01 owner re-review of `9fb8430` and final decisions
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3` (PR #41 into `main`) |
+| Base of this update | `9fb8430` |
+| Scope | Targeted corrections only. Documentation only. No `.claude`, GitHub-setting or code change. |
+
+### Owner decisions (made by the Product Owner, recorded by the lead)
+
+| Item | Decision |
+|---|---|
+| Foundation architecture | Accepted in principle |
+| Finding 2: GitHub governance | Accepted |
+| Finding 3: TOOL-001 | Accepted as a proposal; implemented through a separate tooling PR after A01 |
+| S-10, S-11 | Independently verified by the owner |
+| Final Decision 1 | Unfenced `subject_mismatch` exception rejected. All refresh-derived mutations are fenced. Only explicit logout and emergency principal suspension revoke unconditionally. |
+| Final Decision 2 | §5.9 encryption and key management accepted. Retention wording corrected: the purge is an operational target with a 2S margin; startup reconciliation, failure handling, overdue monitoring, alerting, and erasure across all retained key copies are documented. |
+| Issue mapping | A01 #1, A02 #3, A03 #2, A04 #4, F01 #33 (verified) |
+| Engineering direction | Avoid architectural expansion and repeated review cycles without material new findings. Prefer mature libraries, maintainable implementations and executable verification. |
+
+### Applied in
+
+- F01.md §5.6.1 (M4, M7, I2, I3, cancellation, interleavings), §5.7 critical events, §5.9, T-47, T-50, header, §1, §11.
+- threat-model A-28 and A-29; foundation.md §6; risks RISK-19 (closed) and RISK-27; ADR-0001 Decision record; PR draft; operator summary.
+
+### Review
+
+One focused security-lead review of the changed semantics, recorded in review findings §12.
+
+### Acceptance
+
+A01 is **not accepted**, pending the owner's final confirmation. Not merged. No issue closed. No implementation started.
+
+### Exact next command
+
+None for agents until the owner's final confirmation and merge. Then: the TOOL-001 tooling PR, Phase 0 of github-governance.md, and `/sd-build F01 A02` (with TOOL-001) in a fresh Opus session on a new branch for #3.
