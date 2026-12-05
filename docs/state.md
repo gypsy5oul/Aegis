@@ -295,4 +295,3 @@ Next: a human merges PR #42 and PR #43; the administrator applies Phase 0 under 
 | Agents | Delivery lead only. No agent review of the brief; the owner's independent review is requested instead. Recorded as a skipped check. |
 | Open | Phase 0, decision D-A, the RISK-06 attestation, the central Keycloak version, the pilot PostgreSQL major, and the dependency approvals (brief §7). Live status is tracked outside the repository. |
 | Next | The owner reviews the brief and closes the §7 prerequisites. Then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session. |
-
