@@ -153,7 +153,7 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | `ticket` | Ticket domain | yes (free text) | TBD by owners (docs/product.md "Confirm retention") |
 | `idempotency_record` | Ticket domain | no | 24 h proposed (purge job in F05) |
 | `audit_event` (IDs only, no ticket text): **application audit of state changes** | Audit module; `aegis_app` has INSERT only | indirect | TBD. A separate restricted sink comes later (RISK-10) |
-| Security events (denials, failures, abuse signals): **not** audit | `security` log stream → restricted security sink; rate-limited (F01.md §5.7) | indirect (truncated network, principal ID) | TBD by the security owner (RISK-10) |
+| Security events (denials, failures, abuse signals): **not** audit | `security` log stream → restricted security sink; rate-limited (F01.md §5.7) | **yes** (truncated client network and principal ID are personal data, RISK-09) | TBD by the security owner (RISK-10) |
 | Browser memory: CSRF token, form state, pending Idempotency-Key | SPA | — | Cleared on logout, on a principal change or on 401 |
 
 ## 6. Failure modes
@@ -161,9 +161,11 @@ The outcomes below are **proposals** for the owner, not resolutions.
 | Failure | Detection | Behaviour (fail closed) |
 |---|---|---|
 | Keycloak unreachable at login | Callback or discovery error | Generic login error page. No session is created. |
-| Keycloak unreachable at revalidation | Transport error, 5xx or timeout on refresh | **Owner rule:** the session continues only until H = `last_validated_at` + 15 min. Failed attempts never extend it. After H the session returns 401 and is revoked. Retry backoff is 30 s. See F01.md §5.6. |
+| Keycloak unreachable at revalidation | Transport error, 5xx or timeout on refresh | **Owner rule:** the session is served only while now < H_eff = `last_validated_at` + 15 min − (refresh timeout + max skew), re-checked after every attempt. Failed attempts never extend it. After that the session is revoked and returns 401. Retry backoff is 30 s and does not apply in the Expired state. Skewed replicas fail readiness. See F01.md §5.6. |
 | Refresh rejected (`invalid_grant`), or the user is disabled | Refresh error | Session revoked → 401. The SPA clears its state and offers re-login. Revalidation is single-flight per session (a lease via compare-and-set), so parallel requests cannot double-refresh (F01.md §5.6). |
-| Refresh response lost after Keycloak rotated the token | Next attempt gets `invalid_grant` | Session revoked and the user signs in again. This fail-closed outcome is accepted (RISK-24). |
+| Refresh response lost after Keycloak rotated the token | Next attempt gets `invalid_grant` | Session revoked and the user signs in again. This is a fail-closed outcome; its acceptance is **proposed and awaits the owner** (RISK-24). |
+| Emergency suspension (kill switch) | Operator command | Principal disabled, all sessions revoked, and re-login refused. In-flight refreshes cannot resurrect a session (F01.md §5.6). |
+| Replica clock skew > 1 s | Skew guard against the PostgreSQL clock | Readiness fails and an alert fires; the replica serves nothing |
 | Security telemetry sink unavailable | Drop counter | Requests proceed. Audit is unaffected because it is transactional and in the DB (F01.md §5.7–§5.8). |
 | PostgreSQL unavailable or slow | Context deadline, lock_timeout | 503 problem+json with a generic body and a request_id. Writes roll back. Readiness probe fails. |
 | A crash between ticket insert and commit | Transaction | Nothing persists, so there is no ticket without its audit row. A client retry with the same key creates it once. |

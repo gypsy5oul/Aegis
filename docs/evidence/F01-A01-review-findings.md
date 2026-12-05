@@ -107,3 +107,24 @@ Decision corrections the owner imposed, also applied:
 
 **History preserved:** sections 1–4 above, and security-lead's original RLS dissent (threat-model.md §6, ADR D7), are unchanged apart from added owner-decision labels.
 
+## 6. Security-lead review of the owner-correction delta (commit `0fbea81`), 2026-12-05
+
+**Verdict: CHANGES REQUIRED.** Security-lead said A03 must not start until H-1 and H-2 are fixed in the text. The lead revised the text in the next commit, and security-lead re-reviewed it (§7).
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| H-1 | High | The grace period could exceed H: (i) a Due-path transport failure was served after a 3 s call that started at T−1 s; (ii) replica clock skew; (iii) the backoff shared the lease column, so an Expired request returned 401 without revoking; (iv) the Expired path did not require the success write to have committed | §5.6 rewritten. H_eff = `last_validated_at` + T − (refresh timeout + S), re-checked after every attempt. A skew guard against the PostgreSQL clock fails readiness. `last_validated_at` = time the request was sent. Separate `revalidation_not_before` column, ignored in the Expired state. Serving requires a 1-row conditional write. Lease expiry without validation revokes. Tests T-09c (ii, iii), T-09d (iii), T-44. |
+| H-2 | High | Kill switch gaps: an in-flight refresh could restore tokens on a revoked row; re-login was possible while the IdP account stayed active; interface and actor undefined | Every token write requires `revoked_at IS NULL` and the lease, and revocation clears the lease and ciphertexts. The kill switch suspends the principal and the callback refuses disabled principals. It is an operator subcommand with no HTTP endpoint and an operator audit actor. **Principal suspension goes beyond the owner's "session revocation", so it is labelled proposed.** T-09 (b)–(d), A-27. |
+| M-1 | Medium | The global cap could suppress authenticated and critical events. `client_net` could be spoofed. Summaries dropped `object_ref`. | Separate budgets; critical events never suppressed; per-key overflow summaries; up to 50 `object_refs` per summary; socket peer unless behind a configured trusted proxy, and release refuses to start without that setting. T-42 extended. |
+| M-2 | Medium | The text claimed more approval than the owner gave: RISK-24 "accepted"; ID-token storage "approved"; stale "owner chooses" text in D6; R and T bounds unclear; RISK-02 both closed and blocking | RISK-24 and ID-token storage marked **pending owner**. D6 text updated. Startup bounds R ≤ 5, T ≤ 15, R < T (SC-26, T-44). RISK-02 kept open until verified in A03. |
+| M-3 | Medium | Audit/security overlap untestable: the rule said "may" while T-43 required an event; actors undefined; idle-expiry audit unclear | "Must" for revocation, suspension and reinstatement. Actor and `request_id` rules defined. Idle and absolute expiry write no audit row. T-43 extended. |
+| M-4 | Medium | Security stream missing from the canary and egress checks; `session_ref` could not be joined; personal-data classification wrong | Stream added to T-29 and the egress table. `session_ref` = HMAC(k, `id_hash`) with a rotation runbook. Truncated IP and principal ID classified as personal data. |
+| Lows | Low | Error classification; ID-token `sub` binding; no `offline_access`; reuse-event tagging; enum CHECKs; `request_hash` NOT NULL; waiters must not hold DB connections; SC-10 wording; T-09(a) bound; `GENERATED ALWAYS` identity | All applied (F01.md §4, §5.6; threat-model SC-10) |
+
+Security-lead confirmed as correct, with no change needed:
+- the revocation bound while the IdP is reachable;
+- kill-switch precedence;
+- no new timing oracle;
+- the sequence-gap and bytea corrections;
+- **faithful preservation of the RLS dissent**.
+

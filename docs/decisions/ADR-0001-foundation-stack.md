@@ -99,15 +99,15 @@ The roadmap records a *proposed* stack (docs/roadmap.md "First slice contract").
 
 | Option | Assessment |
 |---|---|
-| **Revalidate every N min (N = 5, owner-approved) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (a lease via compare-and-set), so parallel requests cannot double-refresh under token rotation. `invalid_grant` or a disabled user revokes the session. **Transport errors or Keycloak 5xx are tolerated only until `last_validated_at` + 15 min. Failed attempts never extend this** (owner rule). After that the session returns 401. Full concurrency, rotation-failure and outage behaviour: F01.md §5.6. | Fails closed within the target. One Keycloak call per N per active session. A Keycloak outage longer than the grace period logs users out. **The owner chooses** between this availability trade-off and strict fail-closed (grace = 0). **Recommended: grace as described.** |
-| App kill switch (revoke all sessions for a principal) | Required for incident response (docs/operations.md). **Recommended.** |
+| **Revalidate every R = 5 min (owner-approved) by refreshing with Keycloak**. The refresh token is stored server-side, **encrypted** with an app key held as a secret reference. Revalidation is **single-flight** per session (a lease via compare-and-set), so parallel requests cannot double-refresh under token rotation. `invalid_grant`, a subject mismatch or a disabled user revokes the session. **Transport errors or Keycloak 5xx are tolerated only while now < H_eff = `last_validated_at` + 15 min − (refresh timeout + max clock skew), re-checked after every attempt. Failed attempts never extend this** (owner rule). After that the session is revoked and returns 401. Full concurrency, rotation-failure, kill-switch and outage behaviour: F01.md §5.6. | **Owner-approved 2026-12-05.** Fails closed within the target on any replica within the skew bound. A Keycloak outage longer than the grace period logs users out, which is the owner's chosen trade-off. |
+| Emergency revocation (kill switch) | **Mandatory (owner decision).** Proposed design (F01.md §5.6): suspend the principal, revoke all its sessions, and refuse re-login. It is an operator subcommand with no HTTP endpoint, audited with the operator as actor. |
 | OIDC back-channel logout | Near-instant, but a lost push fails open and it adds an inbound endpoint. Store `idp_sid` now. **Owner decision: evaluate before production** (RISK-22). |
 | Introspection on every request | Rejected (availability coupling). |
 
 - **Gap outside Aegis:** suspending a user in Google Workspace may not end the brokered Keycloak user or SSO session. The end-to-end target needs Keycloak-side sync, an SSO max lifetime no longer than the target, or an offboarding runbook. This is a **pilot blocker (RISK-01), owned by the identity administrator**.
-- **Owner decision:** the maximum revocation target is 15 minutes and is configurable, but never above 15. Google Workspace suspension propagation through Keycloak **must be tested end to end before pilot** (RISK-01).
+- **Owner decision:** maximum revocation target T = 15 min and revalidation interval R = 5 min. They may be configured **lower** but never higher; startup refuses R > 5 min, T > 15 min or R ≥ T (SC-26, T-44). Google Workspace suspension propagation through Keycloak **must be tested end to end before pilot** (RISK-01).
 - **Emergency session revocation (kill switch) is mandatory** (owner decision).
-- **Trust-boundary note:** storing encrypted refresh tokens in PostgreSQL is a new sensitive asset and needs owner approval (CLAUDE.md: "Ask the owner before changing a trust boundary").
+- **Trust-boundary note:** storing encrypted refresh tokens in PostgreSQL is a new sensitive asset. **The owner approved it on 2026-12-05.** Storing the encrypted ID token for the logout hint (`id_token_ciphertext`, which contains personal data) is **not** explicitly covered and is **pending owner confirmation** (RISK-14).
 
 ### D7 Authorisation enforcement — **recommend: central policy + single scoped query; RLS prerequisites now, decision in F02**
 
@@ -200,6 +200,9 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 - the status-code table and its precedence;
 - the residual volume inference from references (RISK-11);
 - encrypted ID-token storage for the logout hint (part of the D5 session design; RISK-14);
+- the kill switch as principal suspension with refused re-login (security-lead H-2);
+- RISK-24 acceptance;
+- proposed operational values (refresh timeout, skew, lease, backoff, telemetry budgets);
 - D8;
 - named humans for the risk-owner roles.
 

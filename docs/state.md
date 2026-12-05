@@ -105,6 +105,9 @@ The decisions below are **human decisions** stated by the session's human owner,
 
 **Not addressed** (remain proposed):
 - D8;
+- the kill switch as principal suspension;
+- RISK-24;
+- proposed operational values;
 - the catalogue and session endpoints;
 - the `description` and `status` fields;
 - the status-code table;
@@ -118,7 +121,7 @@ Findings 1–6 were applied: bytea `octet_length`, sequence gaps, concurrent rev
 
 ### Agents used in this update
 
-security-lead, read-only review of the security design delta. Result in review findings §6.
+security-lead, read-only review of the security design delta. Verdict CHANGES REQUIRED (H-1, H-2, M-1 to M-4); the lead fixed the text; security-lead re-reviewed it. Results in review findings §6 and §7.
 
 ### Checks
 
