@@ -767,6 +767,175 @@ class StagedOnlyTests(ScopeTestCase):
         self.assert_pass(self.check(root))
 
 
+class ToolTwoRoundTwoTests(ScopeTestCase):
+    """TOOL-002 round 2 (security-lead F1 to F5) reproductions."""
+
+    def repo(self, extra=None, evidence=None):
+        files = {"CLAUDE.md": "rules\n", "FIRST-SESSION.md": "first\n"}
+        files.update(extra or {})
+        return self.make_repo(evidence=evidence or ev("src/a02/*"),
+                              extra=files)
+
+    def check(self, root, env=None, base=None):
+        proc = subprocess.run(
+            [sys.executable, SCRIPT, "check-diff", "F01", "A02",
+             "--base", base or self.base],
+            cwd=root, capture_output=True, text=True, env=env, timeout=60)
+        return Result(proc)
+
+    def exclude(self, root, *lines):
+        with open(os.path.join(root, ".git", "info", "exclude"), "a") as fh:
+            fh.write("".join(l + "\n" for l in lines))
+
+    def assert_ignored(self, root, rel):
+        proc = subprocess.run(["git", "check-ignore", "-q", rel], cwd=root)
+        self.assertEqual(proc.returncode, 0, rel + " is not ignored")
+
+    # F1
+    def test_staged_accepted_slices_line_restored_worktree(self):
+        root = self.repo()
+        write(root, "docs/state.md", state_text("F01/A01 F01/A02"))
+        git(root, "add", "docs/state.md")
+        write(root, "docs/state.md", state_text("F01/A01"))
+        self.assertIn("MM docs/state.md", git(root, "status", "--porcelain"))
+        self.assert_reject(
+            self.check(root),
+            "PROTECTED docs/state.md (Accepted slices line)")
+
+    def test_staged_state_deletion_fails_closed(self):
+        root = self.repo()
+        git(root, "rm", "-q", "--cached", "docs/state.md")
+        self.assertTrue(os.path.exists(os.path.join(root, "docs/state.md")))
+        self.assertIn("D  docs/state.md", git(root, "status", "--porcelain"))
+        self.assert_reject(self.check(root))
+
+    # F2
+    def test_ignored_nested_claude_md_protected(self):
+        root = self.repo()
+        rel = "src/a02/CLAUDE.md"
+        self.exclude(root, rel)
+        write(root, rel, "x\n")
+        self.assert_ignored(root, rel)
+        self.assert_reject(self.check(root), "PROTECTED " + rel)
+
+    def test_ignored_nested_claude_md_via_nested_gitignore(self):
+        root = self.repo()
+        rel = "src/a02/CLAUDE.md"
+        write(root, "src/a02/.gitignore", "CLAUDE.md\n")
+        git(root, "add", "-A")
+        git(root, *GIT_ID, "commit", "-q", "-m", "ignore")
+        write(root, rel, "x\n")
+        self.assert_ignored(root, rel)
+        self.assert_reject(self.check(root), "PROTECTED " + rel)
+
+    def test_ignored_test_module_protected(self):
+        root = self.repo()
+        rel = "scripts/tests/test_zz.py"
+        self.exclude(root, rel)
+        write(root, rel, "x\n")
+        self.assert_ignored(root, rel)
+        self.assert_reject(self.check(root), "PROTECTED " + rel)
+
+    def test_ignored_protected_file_literal(self):
+        # FIRST-SESSION.md is absent at base here, then created and ignored
+        root = self.make_repo(evidence=ev("src/a02/*"))
+        rel = "FIRST-SESSION.md"
+        self.assertEqual(git(root, "ls-files", rel), "")
+        self.exclude(root, rel)
+        write(root, rel, "x\n")
+        self.assert_ignored(root, rel)
+        self.assert_reject(self.check(root), "PROTECTED " + rel)
+
+    # F3
+    def _nested_repo(self, root, commit):
+        nested = os.path.join(root, "src/a02/tool")
+        os.makedirs(nested)
+        git(nested, "init", "-q")
+        write(nested, "CLAUDE.md", "x\n")
+        if commit:
+            git(nested, "add", "-A")
+            git(nested, *GIT_ID, "commit", "-q", "-m", "n")
+        self.assertTrue(os.path.isdir(os.path.join(nested, ".git")))
+
+    def test_untracked_nested_repo_rejected(self):
+        root = self.repo()
+        self._nested_repo(root, commit=False)
+        res = self.check(root)
+        self.assert_reject(res, "src/a02/tool")
+
+    def test_staged_gitlink_rejected_even_with_ignore_submodules(self):
+        root = self.repo()
+        self._nested_repo(root, commit=True)
+        git(root, "add", "src/a02/tool")
+        self.assertTrue(git(root, "ls-files", "-s", "src/a02/tool")
+                        .startswith("160000"))
+        git(root, "config", "diff.ignoreSubmodules", "all")
+        res = self.check(root)
+        self.assert_reject(res, "GITLINK src/a02/tool")
+
+    # F4
+    def _wrapper(self):
+        real = shutil.which("git")
+        bindir = tempfile.mkdtemp(prefix="sdscope-bin-")
+        self.dirs.append(bindir)
+        log = os.path.join(bindir, "calls.log")
+        wrapper = os.path.join(bindir, "git")
+        with open(wrapper, "w") as fh:
+            fh.write("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\n"
+                     "exec '%s' \"$@\"\n" % (log, real))
+        os.chmod(wrapper, 0o755)
+        return bindir, log
+
+    def test_staged_diff_against_trusted_base_is_called(self):
+        bindir, log = self._wrapper()
+        root = self.repo()
+        write(root, "src/a02/new.py", "1\n")
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
+        res = self.check(root, env=env)
+        self.assert_pass(res)
+        with open(log) as fh:
+            calls = fh.read().splitlines()
+        wanted = "diff --cached --no-renames --name-only -z %s --" % self.base
+        self.assertTrue(any(wanted in c for c in calls), calls)
+
+    # F5
+    def test_git_index_file_env_ignored(self):
+        root = self.repo()
+        write(root, "CLAUDE.md", "tampered\n")
+        git(root, "add", "CLAUDE.md")
+        write(root, "CLAUDE.md", "rules\n")
+        self.assertEqual(git(root, "diff", "--cached", "--name-only"),
+                         "CLAUDE.md")
+        alt = os.path.join(tempfile.mkdtemp(prefix="sdscope-idx-"), "index")
+        self.dirs.append(os.path.dirname(alt))
+        subprocess.run(["git", "read-tree", "HEAD"], cwd=root, check=True,
+                       env=dict(os.environ, GIT_INDEX_FILE=alt))
+        self.assertTrue(os.path.exists(alt))
+        env = dict(os.environ, GIT_INDEX_FILE=alt)
+        self.assert_reject(self.check(root, env=env), "PROTECTED CLAUDE.md")
+
+    def test_main_tag_does_not_steer_base(self):
+        root = self.repo()
+        write(root, "CLAUDE.md", "tampered\n")
+        git(root, "add", "-A")
+        git(root, *GIT_ID, "commit", "-q", "-m", "protected change")
+        write(root, "src/a02/ok.py", "1\n")
+        git(root, "add", "-A")
+        git(root, *GIT_ID, "commit", "-q", "-m", "benign")
+        git(root, "tag", "main", "HEAD")
+        head = git(root, "rev-parse", "HEAD")
+        # precondition: the tag shadows the branch in plain rev resolution
+        shadow = subprocess.run(["git", "rev-parse", "main"], cwd=root,
+                                capture_output=True, text=True).stdout.strip()
+        self.assertEqual(shadow, head, "tag did not shadow branch")
+        self.assertEqual(git(root, "rev-parse", "refs/heads/main"), self.base)
+        for base in (head, self.base):
+            with self.subTest(base=base[:7]):
+                res = self.check(root, base=base)
+                self.assertNotEqual(res.first, "PASS", res.out + res.err)
+                self.assertEqual(res.code, 2, res.out + res.err)
+
+
 class ImportTests(unittest.TestCase):
     def test_only_stdlib_imports(self):
         self.assertTrue(os.path.isfile(SCRIPT), "scripts/sd_scope.py missing")
