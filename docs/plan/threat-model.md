@@ -162,7 +162,7 @@ See [foundation.md §1.1](foundation.md). Key tests:
 | SC-23 | Side effects disabled; egress denied | R03 | V13 | U + PG | A02 |
 | SC-24 | Structured, rate-limited security telemetry for denied and failed access (owner finding 4; F01.md §5.7) | R01, R03 | V16 Security Logging and Error Handling | PG | A02 harness; A03/A04 |
 | SC-25 | Application audit events kept separate from security events (owner finding 5; F01.md §5.8) | R01, R03, R04 | V16 | PG | A03/A04 |
-| SC-26 | Session parameters bounded at startup (R ≤ 5 min, T ≤ 15 min, R < T); replica clock-skew guard | R01 | V13 | U + PG | A03 |
+| SC-26 | Session parameters bounded at startup (R ≤ 5 min, T ≤ 15 min, R < T, refresh timeout ≥ S, L ≥ refresh timeout + 2S + write budget); replica clock-skew guard | R01 | V13 | U + PG | A03 |
 | SC-27 | Token encryption key management and ciphertext retention (owner decision 2026-12-05; F01.md §5.9) | R01 | V11 Cryptography; V14 Data Protection | U + PG | A03 |
 
 ## 8. Supply chain, CI and agent risks (for A02)

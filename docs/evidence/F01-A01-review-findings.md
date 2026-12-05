@@ -239,3 +239,34 @@ Confirmed as sound:
 - single-use fences combined with the unclaimed late commit;
 - the idle-slide condition;
 - the kill-switch paths.
+
+### 10.3 Final check of the S-8 to S-10 fixes (commit `48bee7f`)
+
+The check covered only the S-8 to S-10 fixes, using the exact `git diff eb37205` output. Verdict: **CHANGES REQUIRED, for two text corrections only. The design is acceptable.**
+
+| ID | Disposition | Correction applied by the lead in the final commit |
+|---|---|---|
+| S-8 | Partial: the §5.9 "Decrypt failure" row still described M8 as fenced on the generation | Row now says M8 uses the full F(me), and 0 rows → re-evaluate |
+| S-9 | Resolved. The 2S purge margin was verified at the boundary, so M1 can no longer return a null ciphertext from a purged row. | — |
+| S-10 | Resolved, with a wording gap: M6 hard-coded `stale_fence` | M6 now classifies the reason like every other fenced write |
+| S-11 (new, Low, documentation) | "Every cross-replica margin uses 2S" was false for H_eff. H_eff is safe only while refresh timeout ≥ S, and nothing enforced that. | §5.6 wording corrected. Startup now refuses refresh timeout < S. T-44 and SC-26 extended. |
+| Minor | The T-50(v) canary scan did not list case (vii) | Added |
+
+**These last corrections were applied exactly as the reviewer specified, and were not sent back for another review.** This is recorded as a skipped re-check. The corrections only change text and add a startup refusal.
+
+**Security-lead's conclusion on owner Finding 1:** once these corrections are made, the fencing design is acceptable. One item remains for the owner: **explicit acceptance of the deliberate exception that a stale holder's `subject_mismatch` revokes unfenced** (I2, A-28, ADR-0001). That exception can clear another worker's live lease, which departs from the literal wording of Finding 1. It fails closed.
+
+## 11. Remaining blockers after the second owner review
+
+| Blocker | Owner | Blocks |
+|---|---|---|
+| Owner re-review of Findings 1–3 on PR #41, including the `subject_mismatch` exception and F01.md §5.9 (the condition attached to the ID-token approval) | Product Owner (with security owner) | A01 acceptance |
+| Human merge of PR #41, then the owner's "A01 accepted" entry | Product Owner | A02 start |
+| Phase 0 of github-governance.md, including the reviewer and code-owner identities (P0-7) | Repository administrator, Product Owner | A02 start (RISK-05a) |
+| TOOL-001 adopted (separate PR) or waived | Product Owner | A02 start (RISK-27) |
+| Credential-free, egress-restricted runner attestation | Platform owner, security owner | A02 (RISK-06) |
+| Named humans for the risk-owner roles | Product Owner | F01 acceptance |
+| Phase 1 and Phase 2 (required checks and GATE (a)–(e)) | Repository administrator | A02 closure (RISK-05b) |
+| A03 and A04 issue numbers; exact `aegis_admin` grants; RISK-11 | Product Owner | A03, A04 |
+| Not run: executable tests, secret scan, SAST, dependency scan (no code exists) | — | Covered from A02 onward |
+| No independent agent review of Findings 2 and 3 (governance plan, TOOL-001) | — | Covered by the owner's re-review |
