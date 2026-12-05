@@ -36,7 +36,7 @@ F01 foundation planning package for **A01 — Approve architecture and threat mo
 
 | Finding | Applied in |
 |---|---|
-| 1. Refresh lease race | F01.md §4 and new §5.6.1: fencing token (`revalidation_lease_epoch`, `session_generation`) on every refresh-related write (M1–M6), unfenced revocation for logout, kill switch and subject mismatch (M7), terminal-revocation trigger, invariants I1–I6. Deterministic tests T-45–T-49. Threat A-28, RISK-26. Independent security-lead review: findings §10. |
+| 1. Refresh lease race | F01.md §4 and new §5.6.1: fencing token (`revalidation_lease_epoch`, `session_generation`) on every refresh-related write (M1–M6), unfenced revocation for explicit logout and the kill switch only (M7); `subject_mismatch` is fenced (owner Final Decision 1), terminal-revocation trigger, invariants I1–I6. Deterministic tests T-45–T-49. Threat A-28, RISK-26. Independent security-lead review: findings §10. |
 | 2. GitHub protection bootstrap | New `docs/plan/github-governance.md`: Phase 0 (administrator, before A02), Phase 1 (activation of required checks during A02), Phase 2 (GATE (a)–(e)). RISK-05 split into 05a/05b. **No GitHub setting was changed by an agent.** |
 | 3. Workflow scope | New proposal `docs/proposals/TOOL-001-issue-scoped-workflows.md` (`/sd-build F01 A02`, `/sd-review F01 A02`, `/sd-close F01 A02`). **`.claude` is unchanged in this PR.** RISK-27. |
 
@@ -82,7 +82,7 @@ The full findings record, with dispositions, is in `docs/evidence/F01-A01-review
 ### Independent human review checklist
 
 - [ ] Owner decisions are reproduced faithfully in ADR-0001, docs/state.md and risks.md. Nothing claims more approval than was given.
-- [ ] Finding 1: every refresh-related write in F01.md §5.6.1 is fenced or deliberately unfenced; a stale holder cannot overwrite a newer generation or clear another worker's lease; emergency revocation keeps precedence; T-45 covers an expired holder resuming after another replica's successful refresh.
+- [ ] Finding 1 and Final Decision 1: every refresh-derived write in F01.md §5.6.1 is fenced, `subject_mismatch` included, and only logout and emergency suspension are unfenced; a stale holder cannot overwrite a newer generation or clear another worker's lease; emergency revocation keeps precedence; T-45 covers an expired holder resuming after another replica's successful refresh.
 - [ ] Finding 2: the Phase 0 / Phase 1 / Phase 2 split in github-governance.md removes the circularity, and the administrator actions are complete.
 - [ ] Finding 3: TOOL-001 matches the intent. Decide to approve, amend or reject it in a separate PR.
 - [ ] F01.md §5.9 meets the condition attached to the ID-token approval (key management and retention).

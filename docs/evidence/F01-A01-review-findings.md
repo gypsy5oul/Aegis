@@ -260,7 +260,7 @@ The check covered only the S-8 to S-10 fixes, using the exact `git diff eb37205`
 
 | Blocker | Owner | Blocks |
 |---|---|---|
-| Owner re-review of Findings 1–3 on PR #41, including the `subject_mismatch` exception and F01.md §5.9 (the condition attached to the ID-token approval) | Product Owner (with security owner) | A01 acceptance |
+| ~~Owner re-review of Findings 1–3, including the `subject_mismatch` exception and F01.md §5.9~~ **Resolved** by the owner's re-review of `9fb8430` (§12): the exception was rejected (Final Decision 1) and §5.9 was accepted (Final Decision 2). Remaining: the owner's final confirmation. | Product Owner | A01 acceptance |
 | Human merge of PR #41, then the owner's "A01 accepted" entry | Product Owner | A02 start |
 | Phase 0 of github-governance.md, including the reviewer and code-owner identities (P0-7) | Repository administrator, Product Owner | A02 start (RISK-05a) |
 | TOOL-001 adopted (separate PR) or waived | Product Owner | A02 start (RISK-27) |
@@ -270,3 +270,30 @@ The check covered only the S-8 to S-10 fixes, using the exact `git diff eb37205`
 | A03 and A04 issue numbers; exact `aegis_admin` grants; RISK-11 | Product Owner | A03, A04 |
 | Not run: executable tests, secret scan, SAST, dependency scan (no code exists) | — | Covered from A02 onward |
 | No independent agent review of Findings 2 and 3 (governance plan, TOOL-001) | — | Covered by the owner's re-review |
+
+## 12. Owner re-review of `9fb8430`, final decisions and focused review (2026-12-05)
+
+**Owner outcome:**
+- The foundation architecture is accepted in principle.
+- Finding 2 (governance) is accepted.
+- TOOL-001 is accepted as a proposal, to be implemented in a separate tooling PR after A01.
+- The owner independently verified the S-10 and S-11 fixes.
+- **Final Decision 1:** the unfenced `subject_mismatch` exception (S-3) is rejected.
+- **Final Decision 2:** §5.9 is accepted, with the retention wording to be corrected.
+- Issue mapping: A03 = #2, A04 = #4.
+
+The owner directed one focused review of the changed semantics, with no further full review cycle unless a High or Critical issue is found.
+
+**Focused security-lead review** of `git diff 9fb8430` (F01.md, threat-model.md), read-only. Verdict: **CHANGES REQUIRED, with small text edits only. No High or Critical finding.** The reviewer confirmed that both decisions are implemented at their core: M4 fenced, M7 limited to logout and the kill switch, I2 without exception, A-28 updated, `session.subject_mismatch` critical, the cleanup wording now a target with a 2S margin, and the key-copy checklist present.
+
+| # | Severity | Finding | Applied |
+|---|---|---|---|
+| 1 | Medium | The §5.6 Expired row's "M4 0 rows → re-evaluate" could let a stale `subject_mismatch` holder serve from g+1 | Exception added: 401 without re-evaluating. T-49 oracle extended. T-47(d) covers the Expired state too. |
+| 2 | Medium | The overdue gauge was recomputed only by the purge, so a failed purge left a stale 0, and T-50(viii) was inconsistent | Gauge computed separately, with its own last-computed timestamp. Alerts added for "gauge not computed" and "metrics absent". T-50(viii) split into connection-loss and UPDATE-timeout variants. |
+| 3 | Low | The startup pass could hold readiness indefinitely | Time and batch budget (provisional), then the pass continues in the background. T-50(ix) aligned. |
+| 4 | Low | Cost of the overdue query | Capped count plus a partial index on the expiry columns where a ciphertext is present |
+| 5 | Low | The key-rotation wait was tied to an alert threshold | Stated on its own: 12 h + purge interval + 2S + overdue grace |
+| 6 | Low | Mismatching tokens and the other subject's `sub` were not covered; "B detects it" was wrong after a commit | Tokens are discarded, never logged, and the raw `sub` is never in the event. Detection happens at the next refresh of g+1, within R. |
+| 7 | Low | Leftover wording in the PR draft and in this file's §11 | Corrected. The §11 item is marked resolved. |
+
+As the owner directed, these fixes were applied **without another review round**, because none is High or Critical. This is recorded as a skipped re-check.
