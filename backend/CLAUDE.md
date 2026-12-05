@@ -1,0 +1,1 @@
+Use the root agreement. Separate HTTP decoding, policy, domain transitions and persistence. Centralise authorization. Parameterise queries and scope before pagination. Use explicit transactions, context deadlines and structured errors. Prefer expand/backfill/contract migrations. Include denial and concurrency cases with isolated PostgreSQL. No deployment access.

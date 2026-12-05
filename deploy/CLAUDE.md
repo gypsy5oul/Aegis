@@ -1,0 +1,1 @@
+Produce declarative OpenShift-compatible manifests with arbitrary non-root UID, dropped capabilities, read-only filesystem where feasible, isolated accounts, explicit egress, probes and resource bounds. Use secret references only. Test offline rendering and rollback. Never apply changes or query a cluster.

@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+node_modules/
+dist/
+coverage/
+*.pem
+*.key
+*.p12
+*.dump
+*.kubeconfig
+local-data/

@@ -1,0 +1,1 @@
+Use strict TypeScript and reviewed API types. Render accessible labels, error summaries and focus restoration. Test keyboard-only ticket creation and P1 dialog. Handle 401, 404 and stale edits safely. Clear private data on session change. Never persist credentials or private ticket bodies in local storage. No client-side permission assumptions.
