@@ -53,7 +53,7 @@ Independent reviews by agents (agent reviews, **not approvals**):
 | Agent | Work |
 |---|---|
 | architecture-lead | Proposal |
-| security-lead | Threat model, then a review of the owner-correction delta (CHANGES REQUIRED; fixed; re-reviewed) |
+| security-lead | Threat model. Owner-correction delta: CHANGES REQUIRED → fixed → re-review CHANGES REQUIRED (minor) → fixed → diff check **ACCEPTABLE**. |
 | test-engineer | Plan-only test matrix |
 | review-lead | Pass 1: BLOCK. Pass 2: READY FOR HUMAN REVIEW. |
 
@@ -82,7 +82,7 @@ The full findings record, with dispositions, is in `docs/evidence/F01-A01-review
   - RISK-11 volume-inference residual;
   - encrypted ID-token storage for the logout hint (RISK-14);
   - ADR D8 (no outbox in F01);
-  - the kill switch implemented as **principal suspension plus refused re-login**, which goes beyond "session revocation" (security-lead H-2; F01.md §5.6);
+  - the kill switch implemented as **principal suspension plus refused re-login** through an operator subcommand using a new least-privilege `aegis_admin` DB role and credential. This goes beyond "session revocation" and is a trust-boundary item (security-lead H-2; F01.md §5.6);
   - RISK-24: fail-closed re-login after a lost rotation response;
   - proposed operational values: refresh timeout 3 s, clock skew 1 s, lease 5 s, backoff 30 s, telemetry budgets.
 - [ ] Named humans are assigned to the risk-owner roles in risks.md.

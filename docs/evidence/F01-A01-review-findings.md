@@ -144,3 +144,20 @@ Security-lead confirmed as correct, with no change needed:
 
 The diff check of these fixes is recorded in §8.
 
+## 8. Security-lead diff check of R-1 to R-7 (commit `95533a1`), 2026-12-05
+
+**Verdict: ACCEPTABLE.** All seven fixes are present, with no new High or Medium issue. Security-lead noted that a suspension landing between the callback check and session creation is still caught, because every request checks the principal status.
+
+Non-blocking Lows, applied in the final planning commit:
+
+1. Spell out the `aegis_admin` column grants, including the SELECT needed for its WHERE clauses, and extend T-40 to cover them. Applied (F01.md §5.6, T-40).
+2. `aegis_admin` is a new role and credential, so it is a trust-boundary item and goes under the owner confirmation of the kill switch. Its credential stays out of the serving process. Applied (ADR "Not explicitly covered" list; PR checklist).
+
+**Outstanding owner confirmations before A03:**
+- the suspension-based kill switch with `aegis_admin`;
+- RISK-24;
+- ID-token storage (RISK-14);
+- the proposed operational values.
+
+RISK-01 remains a pilot blocker.
+

@@ -201,7 +201,7 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 - the status-code table and its precedence;
 - the residual volume inference from references (RISK-11);
 - encrypted ID-token storage for the logout hint (part of the D5 session design; RISK-14);
-- the kill switch as principal suspension with refused re-login (security-lead H-2);
+- the kill switch as principal suspension with refused re-login (security-lead H-2), run as an operator subcommand under a new least-privilege `aegis_admin` DB role and credential, which is a trust-boundary item;
 - RISK-24 acceptance;
 - proposed operational values (refresh timeout, skew, lease, backoff, telemetry budgets);
 - D8;
