@@ -2,7 +2,7 @@
 
 | ID | Date | Owner | Status | Base revision |
 |---|---|---|---|---|
-| ADR-0001 (backlog F01/A01; GitHub #1; F01 tracking #33) | 2026-12-05 | **Product Owner** (the session's human owner; name to be recorded by them) | **D1–D7 approved with corrections, 2026-12-05** (D7 for F01 only). **D8 still proposed** because the owner did not address it. See the Decision record. | `85f8858a57ac0643c086e87b566417c3396fd814` (plan reviewed at `514dcec`) |
+| ADR-0001 (backlog F01/A01; GitHub #1; F01 tracking #33) | 2026-12-05 | **Product Owner** (the session's human owner; name to be recorded by them) | **D1–D7 approved with corrections, 2026-12-05** (D7 for F01 only). **D8 approved, 2026-12-05** (second owner review): no background jobs or transactional outbox in F01; reconsider in F05. See the Decision record. | `85f8858a57ac0643c086e87b566417c3396fd814` (plan reviewed at `514dcec`) |
 
 ## Problem and requirement IDs
 
@@ -227,7 +227,7 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 | Evidence | [docs/evidence/F01-A01.md](../evidence/F01-A01.md), [review findings](../evidence/F01-A01-review-findings.md) |
 | A01 acceptance | **Accepted by the Product Owner, 2026-12-05,** at `ac03752`; PR #41 merged as `4b65aa8`. See docs/state.md. |
 
-**Final owner acceptance (2026-12-05, of `ac037529b3dbfeaf8580b589b67b3c91199df142`).** The Product Owner formally accepted the A01 architecture planning package; all findings are resolved. Accepted decisions are not reopened without material new evidence. D8 remains proposed. The owner also adopted the interim single-maintainer governance model (github-governance.md §2a) and authorised the TOOL-001 implementation PR.
+**Final owner acceptance (2026-12-05, of `ac037529b3dbfeaf8580b589b67b3c91199df142`).** The Product Owner formally accepted the A01 architecture planning package; all findings are resolved. Accepted decisions are not reopened without material new evidence. **D8 is approved** (no background jobs or transactional outbox in F01; reconsider during F05); an earlier wording here that called D8 proposed was corrected by the owner on 2026-12-05. The owner also adopted the interim single-maintainer governance model (github-governance.md §2a) and authorised the TOOL-001 implementation PR.
 
 **Review triggers:**
 - The A02 dependency review rejects the npm set (revisit D1).

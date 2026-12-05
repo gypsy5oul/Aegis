@@ -243,13 +243,15 @@ None for agents until the owner's final confirmation and merge. Then: the TOOL-0
 
 ### Preserved
 
-- ADR-0001 D1–D7 decisions and corrections; D8 remains **proposed**.
+- ADR-0001 D1–D8 decisions and corrections. **D8 approved** (second owner review): no background jobs or transactional outbox in F01; reconsider during F05. (Corrected at the owner's direction; an earlier draft of this entry called D8 proposed.)
 - The security-lead dissent on deferring RLS (threat-model.md §6; RISK-12; ARCH-REQ-F02-RLS).
 - All evidence in `docs/evidence/F01-A01.md` and `F01-A01-review-findings.md`. Its fingerprints describe candidate `ac03752`.
 
 ### Merge record and exception
 
-PR #41 was merged on 2026-12-05 at 17:01:04Z as merge commit `4b65aa8`, with the merge pinned to head `ac03752`. The merge was performed **by the delivery-lead agent through the GitHub API, on the Product Owner's explicit written instruction** to merge PR #41. This departs from github-governance.md §5 ("Agents must not merge PRs") and from CLAUDE.md "human merge". The lead did not raise the conflict before acting. **The owner must ratify the exception or have the merge reverted.** No other PR has been merged by an agent.
+PR #41 was merged on 2026-12-05 at 17:01:04Z as merge commit `4b65aa8`, with the merge pinned to head `ac03752`. The merge was performed **by the delivery-lead agent through the GitHub API, on the Product Owner's explicit written instruction** to merge PR #41. This departs from github-governance.md §5 ("Agents must not merge PRs") and from CLAUDE.md "human merge". The lead did not raise the conflict before acting.
+
+**Resolution (Product Owner, 2026-12-05):** the agent-performed merge of PR #41 is **ratified as a one-time exception**. The owner independently verified that the approved head `ac03752` and the merge commit `4b65aa8` have identical Git trees. This is **not** standing authorisation: all future merges remain human-only (github-governance.md §5). The violation and its resolution are kept here as governance history. No other PR has been merged by an agent.
 
 ### Checks
 
@@ -266,3 +268,19 @@ A02 (#3). Preconditions: the TOOL-001 PR is reviewed and merged by a human; Phas
 ### Exact next command
 
 `/sd-build F01 A02` on a new branch such as `feat/f01-a02-bootstrap`, in a fresh Opus session, after the preconditions.
+
+## 2026-12-05: owner review of PR #42 and PR #43
+
+Actual human decisions, recorded by the delivery lead. Documentation only, on `ccr-82fdc3d9-x4bdv3` (PR #42).
+
+| # | Decision |
+|---|---|
+| 1 | The PR #41 agent merge is ratified as a one-time exception (see the merge record above). All future merges are human-only. |
+| 2 | D8 is **approved**: no background jobs or transactional outbox in F01; reconsider during F05. The inconsistent "proposed" wording is corrected in ADR-0001 and in this ledger. |
+| 3 | PR #43 (TOOL-001 and TOOL-002) is accepted for human merge. No further tooling changes unless a material security or correctness issue is found. |
+| 4 | Ignored dependency directories (for example `node_modules/`) trip the protected-file check. A02 addresses this with an isolated dependency installation or a clean verification checkout. Broad exclusions that weaken protected-file detection are not allowed. |
+| 5 | The interim single-maintainer governance model (github-governance.md §2a) is accepted. The administrator checklist stays outside the public repository until sanitised. |
+
+Checks: none beyond `scripts/check_kit.py` (documentation only). Owner-reported: PR #42 and PR #43 combined in an isolated repository, 94 tests passed, and the original TOOL-002 reproduction was blocked.
+
+Next: a human merges PR #42 and PR #43; the administrator applies Phase 0 under §2a; then `/sd-build F01 A02` in a fresh session.
