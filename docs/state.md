@@ -1,5 +1,5 @@
 # Delivery ledger
-Current phase: F01/A01 planning package has **conditional** owner approval (second review of `90bf961`, 2026-12-05); Findings 1–3 applied; PR #41 awaiting the owner's re-review — A01 not yet accepted
+Current phase: F01/A01 foundation architecture accepted **in principle** by the owner (re-review of `9fb8430`, 2026-12-05); Final Decisions 1–2 applied; PR #41 awaiting the owner's final confirmation — A01 not yet accepted
 Accepted slices: none
 Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date.
 Current baseline: docs/product.md v1
@@ -183,3 +183,41 @@ A01 is **not accepted**. Not merged. No issue closed. No implementation started.
 ### Exact next command
 
 None for agents until the owner re-reviews PR #41. After merge, A01 acceptance, Phase 0 and a TOOL-001 decision: `/sd-build F01 A02` (with TOOL-001) or `/sd-build F01` scoped to A02 (#3), in a fresh Opus session on a new branch.
+
+## 2026-12-05: F01/A01 owner re-review of `9fb8430` and final decisions
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3` (PR #41 into `main`) |
+| Base of this update | `9fb8430` |
+| Scope | Targeted corrections only. Documentation only. No `.claude`, GitHub-setting or code change. |
+
+### Owner decisions (made by the Product Owner, recorded by the lead)
+
+| Item | Decision |
+|---|---|
+| Foundation architecture | Accepted in principle |
+| Finding 2: GitHub governance | Accepted |
+| Finding 3: TOOL-001 | Accepted as a proposal; implemented through a separate tooling PR after A01 |
+| S-10, S-11 | Independently verified by the owner |
+| Final Decision 1 | Unfenced `subject_mismatch` exception rejected. All refresh-derived mutations are fenced. Only explicit logout and emergency principal suspension revoke unconditionally. |
+| Final Decision 2 | §5.9 encryption and key management accepted. Retention wording corrected: the purge is an operational target with a 2S margin; startup reconciliation, failure handling, overdue monitoring, alerting, and erasure across all retained key copies are documented. |
+| Issue mapping | A01 #1, A02 #3, A03 #2, A04 #4, F01 #33 (verified) |
+| Engineering direction | Avoid architectural expansion and repeated review cycles without material new findings. Prefer mature libraries, maintainable implementations and executable verification. |
+
+### Applied in
+
+- F01.md §5.6.1 (M4, M7, I2, I3, cancellation, interleavings), §5.7 critical events, §5.9, T-47, T-50, header, §1, §11.
+- threat-model A-28 and A-29; foundation.md §6; risks RISK-19 (closed) and RISK-27; ADR-0001 Decision record; PR draft; operator summary.
+
+### Review
+
+One focused security-lead review of the changed semantics, recorded in review findings §12.
+
+### Acceptance
+
+A01 is **not accepted**, pending the owner's final confirmation. Not merged. No issue closed. No implementation started.
+
+### Exact next command
+
+None for agents until the owner's final confirmation and merge. Then: the TOOL-001 tooling PR, Phase 0 of github-governance.md, and `/sd-build F01 A02` (with TOOL-001) in a fresh Opus session on a new branch for #3.

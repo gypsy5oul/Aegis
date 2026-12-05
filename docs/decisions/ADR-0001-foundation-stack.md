@@ -205,11 +205,20 @@ Pin images by digest and GitHub Actions by commit SHA. Run `npm ci --ignore-scri
 2. **GitHub protection bootstrap:** pre-A02 governance separated from controls that can only be activated and verified during A02 ([github-governance.md](../plan/github-governance.md)). No settings were changed by agents.
 3. **Workflow scope:** proposal [TOOL-001](../proposals/TOOL-001-issue-scoped-workflows.md) for `/sd-build F01 A02`-style commands. `.claude` is not changed in this PR.
 
+**Owner re-review of `9fb8430` (2026-12-05).**
+
+| Item | Outcome |
+|---|---|
+| Foundation architecture | **Accepted in principle.** A01 is not yet accepted; that awaits the owner's final confirmation. |
+| Finding 2: GitHub governance (github-governance.md) | **Accepted** |
+| Finding 3: TOOL-001 | **Accepted as a proposal.** To be implemented through a separate tooling PR after A01. |
+| S-10 and S-11 corrections | Independently verified by the owner |
+| Final Decision 1: `subject_mismatch` | **The proposed unfenced exception is rejected.** Every refresh-derived mutation enforces the current lease epoch and session generation. A current holder that detects a mismatch revokes and emits a critical event. A stale holder returns 401 for its own request and emits a critical event, and it never clears a newer lease or overwrites or revokes newer state. Only explicit logout and emergency principal suspension keep unconditional revocation precedence. Applied in F01.md §5.6.1 (M4, M7, I2, I3), threat-model A-28 and T-47. |
+| Final Decision 2: token retention | **§5.9 encryption and key management accepted.** The absolute five-minute cleanup claim is withdrawn. The purge interval is an operational target with a 2S skew margin. Startup reconciliation, failure handling, overdue monitoring and alerting are documented. Cryptographic erasure is claimed only once every retained key copy is destroyed. Applied in F01.md §5.9 and T-50. |
+| Issue mapping | A01 = #1, A02 = #3, **A03 = #2**, **A04 = #4**, F01 = #33. Verified by the owner. |
+
 **Still not explicitly covered by an owner decision.** These remain proposed:
 - the residual volume inference from references (RISK-11, needed before the A04 contract freeze);
-- the fencing design itself (F01.md §5.6.1), which answers Finding 1 and awaits the owner's re-review, **including the deliberate exception that a stale holder's `subject_mismatch` revokes unfenced** (and can therefore clear another worker's live lease; security-lead S-3/S-8 review);
-- the key-management and retention design (F01.md §5.9), which is the condition attached to the ID-token approval;
-- the GitHub governance plan and TOOL-001;
 - the exact `aegis_admin` grants (approved in principle);
 - named humans for the risk-owner roles and for the reviewer and code-owner roles (github-governance.md P0-7).
 

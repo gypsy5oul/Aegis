@@ -4,11 +4,11 @@ F01 foundation planning package for **A01 — Approve architecture and threat mo
 
 | Field | Value |
 |---|---|
-| GitHub issues | Refs #1 (A01), tracking #33 (F01). These are references only; nothing in this PR closes an issue. |
+| GitHub issues | Refs #1 (A01), tracking #33 (F01). Also mapped: A02 #3, A03 #2, A04 #4. These are references only; nothing in this PR closes an issue. |
 | Requirements | R01, R02, R03 |
 | Base | `85f8858` (main) |
 | Branch | `ccr-82fdc3d9-x4bdv3` |
-| Owner status | **Conditional approval** after the second owner review (of `90bf961`, 2026-12-05). Findings 1–3 of that review are applied in this PR and await the owner's re-review. **A01 is not accepted.** |
+| Owner status | Foundation architecture **accepted in principle** after the owner's re-review of `9fb8430` (2026-12-05). Final Decisions 1–2 and the issue mapping are applied. **A01 is not accepted** until the owner's final confirmation. |
 
 **User outcome:** none directly. The PR records the architecture, threat model, F01 contract, risk register and the **Product Owner decisions of 2026-12-05**, which are needed before any F01 code is written (docs/backlog.md A01: "Obtain owner decision before coding").
 
@@ -26,6 +26,9 @@ F01 foundation planning package for **A01 — Approve architecture and threat mo
 | RISK-24 | **Accepted** by the owner: re-authentication after a lost rotated refresh-token response |
 | ID-token storage | Approved **subject to** documented encryption-key management and retention, now F01.md §5.9 |
 | Operational values | **Provisional until integration testing** |
+| Governance plan; TOOL-001 | Accepted (third review); TOOL-001 as a proposal, implemented in a separate tooling PR after A01 |
+| Final Decision 1 | Unfenced `subject_mismatch` exception **rejected**: every refresh-derived mutation is fenced; a stale holder returns 401 and emits a critical event; only logout and emergency suspension revoke unconditionally |
+| Final Decision 2 | §5.9 accepted; the purge is an operational target with a 2S margin, startup reconciliation, failure handling, overdue monitoring and alerting; erasure is claimed only once every retained key copy is destroyed |
 
 **Owner findings 1–6** (first review): applied and accepted as addressed. See `docs/evidence/F01-A01-review-findings.md` §5.
 
@@ -94,9 +97,9 @@ Documentation only: no configuration, migration, metric or rollout. **Rollback:*
 ## Remaining work
 
 **Preconditions before A02 (#3) implementation:**
-1. The owner re-reviews Findings 1–3. A human merges this PR, and the owner records **A01 accepted** in docs/state.md. Agents do not mark acceptance.
+1. The owner gives final confirmation. A human merges this PR, and the owner records **A01 accepted** in docs/state.md. Agents do not mark acceptance.
 2. **RISK-05a:** the repository administrator completes **Phase 0** of `docs/plan/github-governance.md` and records it. This includes the owner's decision on the reviewer and code-owner roles (P0-7).
-3. **RISK-27:** the owner adopts TOOL-001 (separate PR) or explicitly waives it for A02.
+3. **RISK-27:** the TOOL-001 tooling PR (separate, after A01) is merged, or the owner explicitly waives it for A02.
 4. **RISK-06:** attestation that agent and CI runners are credential-free with restricted egress.
 5. Assign named owners to the risk roles.
 
@@ -106,7 +109,6 @@ Documentation only: no configuration, migration, metric or rollout. **Rollback:*
 
 | Item | When |
 |---|---|
-| A03 and A04 GitHub issue numbers | Before those branches |
 | Confirmation of F01.md §5.9 and the exact `aegis_admin` grants | Before A03 merges |
 | T-45–T-50 passing; provisional values confirmed by integration testing | A03 |
 | RISK-11 accept or reject | Before the A04 contract freeze |
