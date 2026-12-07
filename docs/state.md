@@ -1,10 +1,10 @@
 # Delivery ledger
-Current phase: F01/A01 **accepted** by the Product Owner on 2026-12-05 (candidate `ac037529b3dbfeaf8580b589b67b3c91199df142`; PR #41 merged as `4b65aa8`). A02 (#3) not started.
+Current phase: F01/A01 **accepted** (candidate `ac03752`; PR #41 merged as `4b65aa8`). The A02 (#3) scope was approved by the Product Owner on 2026-12-07 subject to decisions D1–D7. **Not started:** Phase 0 and agent isolation (RISK-06 part A) are open.
 Accepted slices: F01/A01
 Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date. Final acceptance the same day: the A01 planning package at `ac03752` (GitHub #1; F01 tracking #33); the interim single-maintainer governance model (github-governance.md §2a); TOOL-001 branch-history rewrite (Option A); TOOL-002 fix requested.
 Current baseline: docs/product.md v1
 Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
-Next: human review and merge of the TOOL-001 PR; the administrator completes Phase 0 of docs/plan/github-governance.md under the §2a interim model; the RISK-06 attestation; then `/sd-build F01 A02` on a branch such as `feat/f01-a02-bootstrap`, in a fresh session
+Next: the administrator applies and verifies Phase 0 (including D-A) and places CODEOWNERS from PR #45; RISK-06 part A is attested; then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
 
@@ -284,3 +284,57 @@ Actual human decisions, recorded by the delivery lead. Documentation only, on `c
 Checks: none beyond `scripts/check_kit.py` (documentation only). Owner-reported: PR #42 and PR #43 combined in an isolated repository, 94 tests passed, and the original TOOL-002 reproduction was blocked.
 
 Next: a human merges PR #42 and PR #43; the administrator applies Phase 0 under §2a; then `/sd-build F01 A02` in a fresh session.
+
+## 2026-12-05: A02 brief prepared (not started)
+
+| Field | Value |
+|---|---|
+| Branch | `ccr-82fdc3d9-x4bdv3`, fast-forwarded to `main` `8f79166` (PR #42 and PR #43 merged by a human) |
+| Verified | PR #41, #42 and #43 are merged and both PR heads are ancestors of `main`; `Accepted slices: F01/A01`; 94 tests OK; `check_kit.py` PASS; `sd_scope.py build F01 A02` PASS on a test branch (issue 3, predecessor F01/A01) |
+| Output | `docs/plan/A02-brief.md`, a proposal for owner review. No implementation, installs or setting changes. |
+| Agents | Delivery lead only. No agent review of the brief; the owner's independent review is requested instead. Recorded as a skipped check. |
+| Open | Phase 0, decision D-A, the RISK-06 attestation, the central Keycloak version, the pilot PostgreSQL major, and the dependency approvals (brief §7). Live status is tracked outside the repository. |
+| Next | The owner reviews the brief and closes the §7 prerequisites. Then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session. |
+
+## 2026-12-07: owner decisions on the A02 brief
+
+Actual human decisions from the Product Owner's independent architecture review of `docs/plan/A02-brief.md`. Recorded by the delivery lead; documentation only.
+
+| # | Decision |
+|---|---|
+| D1 | **PostgreSQL 18 approved** for local development and pilot. A supported minor release is selected after verifying the version, compatibility and vulnerability status. Role provisioning (database bootstrap) is separate from schema migrations (the migration identity). The application identity never needs SUPERUSER, CREATEROLE or CREATEDB. |
+| D2 | **Approved in principle:** Vitest, Testing Library, jsdom, ESLint, the Vite React plugin, distroless static nonroot, axe-core (subject to licence review), gitleaks, Redocly CLI, syft, and the in-repository migration-additivity lint. Approval is conditional on verified supported versions, licences, vulnerability status and immutable pinning. No unrelated dependencies. |
+| D3 | **D-A decided** for the single-maintainer exception: pull requests required; 0 approvals; most-recent-push approval off and code-owner approval off, both temporarily; CODEOWNERS retained; direct pushes, force pushes and deletion blocked; no administrator bypass. **Not applied or verified yet.** Settings are not claimed until verified. |
+| D4 | CI: `validate` runs before any dependency installation and before the application test jobs, with explicit `needs`. The scope gate uses trusted-base tooling and handles detached HEAD, the PR head SHA, the trusted base, history and branch identification. No application branch may silently bypass it. There is an explicit policy for governance and tooling branches. |
+| D5 | Developer commands: `make bootstrap`, `up`, `dev`, `test`, `verify`, `build` and `down`. The `Makefile` and its supporting scripts are permitted paths. Dependency installation stays isolated. |
+| D6 | GitHub-hosted ephemeral runners are provisionally acceptable for synthetic workloads. No production or deployment credentials, cloud identity, write tokens or corporate network access. All actions reviewed and pinned. **Unrestricted hosted-runner egress is a temporary residual risk that needs owner acceptance (pending).** CI controls are not evidence of agent-container isolation. |
+| D7 | The central Keycloak version remains **pending**. It is an integration prerequisite. No version is invented and no compatibility is claimed. |
+
+**Applied.**
+- `docs/plan/A02-brief.md` is corrected throughout:
+  - the migration role is `aegis_migrator`, as in foundation.md, replacing `aegis_owner`;
+  - role-attribute assertions are added to T-40;
+  - the CI job graph and branch policy are added;
+  - the `make` interface is added.
+- `docs/plan/RISK-06-attestation.md` is added. It separates agent-container isolation (part A) from CI (part B).
+- The proposed CODEOWNERS and the §2a D-A wording go in a **separate governance PR**.
+
+No setting was changed. No implementation was started.
+
+## 2026-12-07: owner decisions and findings from the review of PR #44 and PR #45
+
+Actual human decisions and independent findings, recorded by the delivery lead. Documentation only. Owner-reported: PR #44 and PR #45 combined in an isolated repository; 94 tests and the kit passed.
+
+| # | Decision or finding | Applied in |
+|---|---|---|
+| 1 | **Phase 2:** GATE (b) and (d) are deferred during the single-maintainer exception and recorded as **DEFERRED, never PASS**. GATE (a), (c) and (e) remain mandatory for closing A02. (b) and (d) are activated when an independent reviewer is onboarded, and before production deployment. | A02 brief §2 step 9 and §7; github-governance.md (PR #45) |
+| 2 | **Hosted-runner egress (B8) accepted temporarily** for synthetic development workloads. Conditions: GitHub-hosted ephemeral runners, no production or deployment credentials, a read-only token, no cloud identity, SHA-pinned actions, no corporate network. Expires before pilot deployment, or when the CI trust boundary changes, whichever comes first. It does **not** satisfy agent-container isolation (RISK-06 part A). | A02 brief §5 and §7; RISK-06-attestation.md B8 |
+| 3 | **Keycloak:** production compatibility is confirmed before A03, not A02. **D7 resolved:** the central production Keycloak is **26.3.5**, with Google Workspace upstream. 26.3.5 is the compatibility baseline for local and integration testing: the official image pinned by verified digest; advisories and patch status reviewed; no silent baseline upgrade; synthetic identities; local Keycloak isolated. OIDC, PKCE, token rotation, logout and session revocation are validated in A03. Compatibility with newer patched releases is maintained. | A02 brief §3 and §7 |
+| A02-06 | **Finding:** the trusted `check_kit.py` design was wrong. The script derives its root from `Path(__file__).resolve().parents[1]`, so a copy in `RUNNER_TEMP` inspected the wrong directory (reproduced as `FAIL /tmp/CLAUDE.md`). **Correction:** `main`'s tool files run inside a throwaway worktree of the candidate head; `sd_scope.py` runs with the PR checkout as working directory. Regression test `tests/scripts/test_ci_trusted_tools.py` covers R1–R6. | A02 brief §5 step 3 |
+| A02-07 | **Finding:** validation scripts were missing from the permitted paths. **Correction:** every validation script and its test is listed as an exact literal; there are no new wildcards. | A02 brief §1 |
+| GOV-01 | **Finding:** CODEOWNERS should also cover `/docs/plan/`, `/docs/evidence/`, `/docs/proposals/` and `/contracts/`. Applied in PR #45. RISK-06 A6 now records the PR #41 exception (merged by the delivery-lead agent and ratified) and the explicitly delegated merges of PR #42 and PR #43 (recorded by the Product Owner; not performed by this delivery-lead session). **None of these grants Claude merge authority.** | PR #45; RISK-06-attestation.md A6 |
+
+**Checks:**
+- `python3 scripts/check_kit.py`: PASS.
+- A focused consistency grep found no remaining "egress decision pending", "Keycloak version pending", "GATE (a)–(e) mandatory" or `aegis_owner` text.
+- No GitHub setting was changed. No implementation was started.
