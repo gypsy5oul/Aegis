@@ -320,4 +320,3 @@ Actual human decisions from the Product Owner's independent architecture review 
 - The proposed CODEOWNERS and the §2a D-A wording go in a **separate governance PR**.
 
 No setting was changed. No implementation was started.
-
