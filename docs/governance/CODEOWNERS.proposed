@@ -1,0 +1,61 @@
+# PROPOSED CODEOWNERS for Aegis (F01). Draft only: GitHub does not read this path.
+#
+# Placement (github-governance.md P0-5): the repository administrator copies
+# this file to .github/CODEOWNERS in a human-authored commit, after review.
+# Agents draft; humans own the live file.
+#
+# Owner: the security owner. Interim holder: the repository administrator
+# (single-maintainer model, github-governance.md §2a). Replace the handle if
+# the security owner uses another account; the account needs write access.
+# Teams are not available to a personal-account repository.
+#
+# While D-A applies, "Require review from Code Owners" is OFF: these entries
+# request review and document ownership but do not block merges.
+#
+# Patterns follow .gitignore rules. A leading / anchors at the repository root.
+# Every rule names the same owner, so the order of rules does not matter.
+
+# Repository governance and CI
+/.github/                           @gypsy5oul
+/.gitignore                         @gypsy5oul
+/.gitattributes                     @gypsy5oul
+/templates/                         @gypsy5oul
+
+# Agent configuration and governing instructions
+/.claude/                           @gypsy5oul
+/CLAUDE.md                          @gypsy5oul
+**/CLAUDE.md                        @gypsy5oul
+**/CLAUDE.local.md                  @gypsy5oul
+**/.claude/                         @gypsy5oul
+/FIRST-SESSION.md                   @gypsy5oul
+
+# Governing documents, decisions and the acceptance ledger
+/docs/decisions/                    @gypsy5oul
+/docs/security.md                   @gypsy5oul
+/docs/operations.md                 @gypsy5oul
+/docs/product.md                    @gypsy5oul
+/docs/roadmap.md                    @gypsy5oul
+/docs/backlog.md                    @gypsy5oul
+/docs/issues.md                     @gypsy5oul
+/docs/state.md                      @gypsy5oul
+/docs/governance/                   @gypsy5oul
+
+# Delivery tooling: the scope gate, the kit, their tests, local scripts and make
+/scripts/                           @gypsy5oul
+/Makefile                           @gypsy5oul
+
+# F01 code-owner (CO) paths (F01.md §2): authorisation, secrets,
+# migrations and trust boundaries
+/backend/cmd/aegis/                 @gypsy5oul
+/backend/internal/auth/             @gypsy5oul
+/backend/internal/policy/           @gypsy5oul
+/backend/internal/store/queries/    @gypsy5oul
+/backend/migrations/                @gypsy5oul
+/deploy/                            @gypsy5oul
+
+# Supply chain: dependency changes need review (CLAUDE.md, ADR-0001)
+/backend/go.mod                     @gypsy5oul
+/backend/go.sum                     @gypsy5oul
+/backend/tools/                     @gypsy5oul
+/web/package.json                   @gypsy5oul
+/web/package-lock.json              @gypsy5oul
