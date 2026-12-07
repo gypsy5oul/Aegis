@@ -4,17 +4,21 @@
 # Run by the repository ADMINISTRATOR, never by an agent (github-governance.md §5).
 # Targets gypsy5oul/Aegis only. The default mode is a non-mutating dry run.
 #
-#   bash docs/governance/apply-phase0.sh             # dry run: inspect and report
-#   bash docs/governance/apply-phase0.sh --apply     # apply missing settings, then verify
-#   bash docs/governance/apply-phase0.sh --verify    # verify only; exit 2 if not compliant
+#   bash docs/governance/apply-phase0.sh             # dry run: inspect and report (exit 0)
+#   bash docs/governance/apply-phase0.sh --apply     # apply missing settings, then re-run --verify
+#   bash docs/governance/apply-phase0.sh --verify    # read-only; exit 0 compliant,
+#                                                    #   2 non-compliant, 3 only UNSUPPORTED rows
 #
 # Guarantees:
 #   - Checks the authenticated account, the repository's immutable ID, its name,
 #     the default branch and admin permission before reading anything else.
+#   - --apply refuses to run unless: stdin is a terminal, CLAUDECODE/CI/GITHUB_ACTIONS
+#     are unset, the account is gypsy5oul, and the operator types gypsy5oul/Aegis.
 #   - Idempotent. It reads current settings first and changes only what is missing.
-#   - Never weakens. Where an existing value is stricter it is kept, and only
-#     enable or tighten calls are made. It never deletes rulesets, branches, tags,
-#     classic branch protection, secrets or runners. Other rulesets are left untouched.
+#   - Never weakens. A ruleset is rewritten only from its freshly read detail, with every
+#     existing parameter kept (required_reviewers included), and a no-weakening assertion
+#     aborts before any PUT. It never deletes rulesets, branches, tags, classic branch
+#     protection, secrets or runners. Other rulesets are left untouched.
 #   - Never prints credentials. It does not call `gh auth token` or `gh auth status`,
 #     and it does not use `set -x`.
 #   - Does not push commits. P0-5 (CODEOWNERS commit) and P0-8 (direct-push refusal)
@@ -38,70 +42,173 @@ export GH_HOST="github.com"     # never follow GH_HOST or a GH_REPO from the env
 unset GH_REPO || true
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
 
+SELF="${BASH_SOURCE[0]}"
 MODE="dry-run"
+R="repos/${OWNER}/${REPO}"
+declare -a REPORT=()
+declare -a TMPS=()
+NONCOMPLIANT=0
+UNSUPPORTED=0
+REPORT_PRINTED=0
+WRITE_RESULT=""
+PLAN_GATE=0   # 0 supported, 1 known-unsupported (private + free), 2 unknown
+
+say() { printf '%s\n' "$*"; }
+row() { REPORT+=("$(printf '%-6s %-11s %s' "$1" "$2" "$3")"); }  # id, status, detail
+die() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
+
+print_report() {
+  REPORT_PRINTED=1
+  say ""
+  say "== Report (${MODE}) =="
+  if [[ ${#REPORT[@]} -gt 0 ]]; then printf '%s\n' "${REPORT[@]}"; fi
+}
+
+on_exit() {
+  local rc=$?
+  if [[ ${#TMPS[@]} -gt 0 ]]; then rm -f "${TMPS[@]}"; fi
+  if [[ $REPORT_PRINTED -eq 0 && ${#REPORT[@]} -gt 0 ]]; then
+    say ""; say "== PARTIAL report (aborted, exit ${rc}) =="
+    printf '%s\n' "${REPORT[@]}"
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'printf "ERR: unexpected failure near line %s\n" "$LINENO" >&2' ERR
+
+ERRF="$(mktemp)"; TMPS+=("$ERRF")
+
+# api_get PATH -> prints body on success; returns 0 ok, 4 not found, 3 forbidden/unsupported, 1 other.
+# gh error text stays in a private temp file; only the HTTP status is inspected.
+api_get() {
+  local out rc=0
+  out="$(gh api -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" "$1" 2>"$ERRF")" || rc=$?
+  if [[ $rc -eq 0 ]]; then printf '%s' "$out"; return 0; fi
+  if grep -q 'HTTP 404' "$ERRF"; then return 4; fi
+  if grep -Eq 'HTTP 40[13]|HTTP 422|Upgrade to GitHub' "$ERRF"; then return 3; fi
+  return 1
+}
+
+# classify_write TEXT -> OK is decided by the caller; this maps a failure to UNSUPPORTED or FAILED.
+# Only HTTP 422 or 404 whose message clearly says the feature is unavailable is UNSUPPORTED.
+classify_write() {
+  local code
+  code="$(grep -oE 'HTTP [0-9]{3}' <<<"$1" | head -n1 | cut -d' ' -f2 || true)"
+  if [[ "$code" == "422" || "$code" == "404" ]] &&
+     grep -Eqi "not (available|supported)|unavailable|isn.?t (available|supported)|only available|upgrade to|requires? github (pro|team|enterprise)" <<<"$1"; then
+    echo UNSUPPORTED
+  else
+    echo FAILED
+  fi
+}
+
+# api_write METHOD PATH [JSON] -> sets WRITE_RESULT to DRY, OK, UNSUPPORTED or FAILED.
+api_write() {
+  local method="$1" path="$2" body="${3:-}" rc=0 out text
+  if [[ "$MODE" != "apply" ]]; then
+    WRITE_RESULT="DRY"
+    say "  WOULD ${method} /${path}${body:+ $(jq -c . <<<"$body")}"
+    return 0
+  fi
+  if [[ -n "$body" ]]; then
+    out="$(gh api -X "$method" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" \
+      "$path" --input - <<<"$body" 2>"$ERRF")" || rc=$?
+  else
+    out="$(gh api -X "$method" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" \
+      "$path" 2>"$ERRF")" || rc=$?
+  fi
+  if [[ $rc -eq 0 ]]; then WRITE_RESULT="OK"; say "  APPLIED ${method} /${path}"; return 0; fi
+  text="$(cat "$ERRF"; printf '%s' "$out")"
+  WRITE_RESULT="$(classify_write "$text")"
+  say "  ${WRITE_RESULT} ${method} /${path}: $(grep -oE 'HTTP [0-9]{3}' <<<"$text" | head -n1 || true)"
+  return 0
+}
+
+# do_write ID METHOD PATH BODY DESC -> performs api_write and records a row from its own result.
+do_write() {
+  local id="$1" method="$2" path="$3" body="$4" desc="$5"
+  api_write "$method" "$path" "$body"
+  case "$WRITE_RESULT" in
+    DRY|OK)      row "$id" CHANGE "$desc" ;;
+    UNSUPPORTED) row "$id" UNSUPPORTED "${desc}: API says the feature is unavailable"; UNSUPPORTED=1 ;;
+    *)           row "$id" FAILED "${desc}: write failed"; NONCOMPLIANT=1 ;;
+  esac
+}
+
+plan_gate_row() {  # $1 id, $2 what
+  if [[ $PLAN_GATE -eq 1 ]]; then row "$1" UNSUPPORTED "$2 not available: private repository on a free plan"; UNSUPPORTED=1
+  else row "$1" UNKNOWN "$2: plan or visibility unknown, support not assumed"; NONCOMPLIANT=1; fi
+}
+
+require_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "unexpected ruleset ID format"; }
+
+# No-weakening assertion: existing JSON $1, desired JSON $2.
+assert_no_weakening() {
+  jq -en --argjson e "$1" --argjson d "$2" '
+    def types: [(.rules // [])[] | .type];
+    def prp: ([(.rules // [])[] | select(.type=="pull_request") | .parameters] | .[0]) // {};
+    def managed: ["pull_request","deletion","non_fast_forward","creation","update"];
+    ((($e|types) - ($d|types)) | length) == 0
+    and ((($d|prp|.required_approving_review_count // 0)) >= (($e|prp|.required_approving_review_count // 0)))
+    and ([($e|prp) | to_entries[] | select(.value==true) | .key] | map(. as $k | (($d|prp)[$k] == true)) | all)
+    and ((($d.bypass_actors // []) - ($e.bypass_actors // [])) | length) == 0
+    and ((($e.conditions.ref_name.include // []) - ($d.conditions.ref_name.include // [])) | length) == 0
+    and (([(($e.rules // [])[] | select(.type as $t | managed | index($t) | not))] - ($d.rules // [])) | length) == 0
+  ' >/dev/null 2>&1
+}
+
+main_compliant() {  # $1 = ruleset JSON
+  jq -e '
+    .enforcement=="active" and has("bypass_actors") and (.bypass_actors | length)==0
+    and ((.conditions.ref_name.include // []) | (index("~DEFAULT_BRANCH") != null or index("refs/heads/main") != null))
+    and (((.conditions.ref_name.exclude // []) | map(select(.=="~DEFAULT_BRANCH" or .=="refs/heads/main" or .=="refs/tags/v*")) | length)==0)
+    and ((["deletion","non_fast_forward","pull_request"] - [.rules[].type]) | length)==0
+    and ((.rules[] | select(.type=="pull_request") | .parameters
+          | .dismiss_stale_reviews_on_push and .required_review_thread_resolution) // false)
+  ' <<<"$1" >/dev/null 2>&1
+}
+
+tag_compliant() {
+  jq -e --argjson admin "$ADMIN_ROLE_ID" '
+    .enforcement=="active" and has("bypass_actors")
+    and ((.conditions.ref_name.include // []) | index("refs/tags/v*") != null)
+    and (((.conditions.ref_name.exclude // []) | map(select(.=="~DEFAULT_BRANCH" or .=="refs/heads/main" or .=="refs/tags/v*")) | length)==0)
+    and ((["creation","update","deletion","non_fast_forward"] - [.rules[].type]) | length)==0
+    and ([.bypass_actors[] | select(.actor_type!="RepositoryRole" or .actor_id!=$admin)] | length)==0
+  ' <<<"$1" >/dev/null 2>&1
+}
+
+# Sourcing (tests) stops here: functions only, no flow.
+if [[ "$SELF" != "$0" ]]; then return 0; fi
+
+# ---------------------------------------------------------------------------
 case "${1:-}" in
   ""|--dry-run) MODE="dry-run" ;;
   --apply)      MODE="apply" ;;
   --verify)     MODE="verify" ;;
-  -h|--help)    sed -n '2,24p' "$0"; exit 0 ;;
+  -h|--help)    awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$SELF"; exit 0 ;;
   *) echo "unknown argument: $1 (use --dry-run, --apply or --verify)" >&2; exit 64 ;;
 esac
 [[ $# -le 1 ]] || { echo "too many arguments" >&2; exit 64; }
 
-R="repos/${OWNER}/${REPO}"
-declare -a REPORT=()
-NONCOMPLIANT=0
-UNSUPPORTED=0
-
-say()   { printf '%s\n' "$*"; }
-row()   { REPORT+=("$(printf '%-6s %-11s %s' "$1" "$2" "$3")"); }  # id, status, detail
-die()   { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-
 command -v gh >/dev/null || die "GitHub CLI (gh) is not installed"
 command -v jq >/dev/null || die "jq is not installed"
 
-# api_get PATH -> prints body on success; returns 0 ok, 4 not found, 3 forbidden/unsupported, 1 other.
-# Error text from gh is kept local and never echoed wholesale (it carries no token,
-# but only the HTTP status is needed).
-api_get() {
-  local out err rc=0
-  err="$(mktemp)"
-  out="$(gh api -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" "$1" 2>"$err")" || rc=$?
-  if [[ $rc -eq 0 ]]; then rm -f "$err"; printf '%s' "$out"; return 0; fi
-  if grep -q 'HTTP 404' "$err"; then rm -f "$err"; return 4; fi
-  if grep -Eq 'HTTP 40[13]|HTTP 422|Upgrade to GitHub' "$err"; then rm -f "$err"; return 3; fi
-  rm -f "$err"; return 1
-}
+if [[ "$MODE" == "apply" ]]; then
+  for v in CLAUDECODE CI GITHUB_ACTIONS; do
+    [[ ! -v "$v" ]] || die "--apply refused: ${v} is set (agent or CI context). Run it by hand as the administrator."
+  done
+  [[ -t 0 ]] || die "--apply refused: stdin is not an interactive terminal"
+fi
 
-# api_write METHOD PATH [JSON] -> dry-run prints the intended call; apply performs it.
-api_write() {
-  local method="$1" path="$2" body="${3:-}" err rc=0
-  if [[ "$MODE" != "apply" ]]; then
-    say "  WOULD ${method} /${path}${body:+ $(jq -c . <<<"$body")}"
-    return 0
-  fi
-  err="$(mktemp)"
-  if [[ -n "$body" ]]; then
-    gh api -X "$method" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" \
-      "$path" --input - <<<"$body" >/dev/null 2>"$err" || rc=$?
-  else
-    gh api -X "$method" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: ${API_VERSION}" \
-      "$path" >/dev/null 2>"$err" || rc=$?
-  fi
-  if [[ $rc -ne 0 ]]; then
-    say "  FAILED ${method} /${path}: $(grep -o 'HTTP [0-9]\{3\}[^(]*' "$err" | head -1)"
-    rm -f "$err"; return 1
-  fi
-  rm -f "$err"; say "  APPLIED ${method} /${path}"; return 0
-}
-
-# ---------------------------------------------------------------------------
 say "== Aegis Phase 0 governance (${MODE}) =="
 
 # 1. Identity --------------------------------------------------------------
-LOGIN="$(api_get user | jq -r '.login // empty')" || die "cannot read the authenticated user"
+USER_JSON="$(api_get user)" || die "cannot read the authenticated user"
+LOGIN="$(jq -r '.login // empty' <<<"$USER_JSON")"
 [[ -n "$LOGIN" ]] || die "not authenticated with gh"
 say "authenticated account: ${LOGIN}"
+if [[ "$MODE" == "apply" && "$LOGIN" != "$OWNER" ]]; then die "--apply requires the account ${OWNER}"; fi
 
 REPO_JSON="$(api_get "$R")" || die "cannot read ${FULL_NAME}"
 [[ "$(jq -r '.id' <<<"$REPO_JSON")" == "$REPO_ID" ]] || die "repository ID mismatch: refusing to act on anything but ${FULL_NAME} (${REPO_ID})"
@@ -110,34 +217,50 @@ REPO_JSON="$(api_get "$R")" || die "cannot read ${FULL_NAME}"
 [[ "$(jq -r '.archived' <<<"$REPO_JSON")" == "false" ]] || die "repository is archived"
 IS_ADMIN="$(jq -r '.permissions.admin // false' <<<"$REPO_JSON")"
 if [[ "$IS_ADMIN" != "true" ]]; then
-  [[ "$MODE" == "apply" ]] && die "${LOGIN} is not an administrator of ${FULL_NAME}"
+  [[ "$MODE" == "dry-run" ]] || die "${LOGIN} is not an administrator of ${FULL_NAME}; ${MODE} needs admin to read ruleset detail"
   say "WARNING: ${LOGIN} is not an administrator; some settings will read as unknown"
+fi
+
+if [[ "$MODE" == "apply" ]]; then
+  printf 'Type %s to confirm applying settings: ' "$FULL_NAME" >&2
+  IFS= read -r ANSWER || die "no confirmation given"
+  [[ "$ANSWER" == "$FULL_NAME" ]] || die "confirmation text did not match; nothing changed"
 fi
 
 # 2. Visibility and plan ---------------------------------------------------
 VISIBILITY="$(jq -r '.visibility' <<<"$REPO_JSON")"
 OWNER_TYPE="$(jq -r '.owner.type' <<<"$REPO_JSON")"
-PLAN="$(api_get user | jq -r '.plan.name // "unknown"' 2>/dev/null || echo unknown)"
+PLAN="$(jq -r '.plan.name // "unknown"' <<<"$USER_JSON")"
 say "repository: ${FULL_NAME} id=${REPO_ID} visibility=${VISIBILITY} owner_type=${OWNER_TYPE} plan=${PLAN}"
-PAID_ONLY=0
 if [[ "$VISIBILITY" != "public" ]]; then
-  # Rulesets on private user-owned repos need GitHub Pro; secret scanning and push
-  # protection on private repos need GitHub Secret Protection (organisation, paid).
-  if [[ "$OWNER_TYPE" == "User" && "$PLAN" == "free" ]]; then PAID_ONLY=1; fi
+  # Rulesets and secret scanning on private repos are plan-gated. Never assume support.
+  if [[ "$OWNER_TYPE" == "User" && "$PLAN" == "free" ]]; then PLAN_GATE=1; else
+    if [[ "$OWNER_TYPE" == "User" && "$PLAN" != "unknown" ]]; then PLAN_GATE=0; else PLAN_GATE=2; fi
+  fi
   say "NOTE: repository is not public; some settings may be unavailable on this plan"
 fi
 
 # 3. Main branch ruleset (P0-1, D-A) --------------------------------------
 say "-- P0-1 main ruleset"
-RULESETS="$(api_get "${R}/rulesets?includes_parents=false&per_page=100")" || RULESETS="[]"
-MAIN_ID="$(jq -r --arg n "$MAIN_RULESET" '.[] | select(.name==$n and .target=="branch") | .id' <<<"$RULESETS" | head -1)"
+rc=0; RULESETS="$(api_get "${R}/rulesets?includes_parents=false&per_page=100")" || rc=$?
+if [[ $rc -ne 0 ]]; then
+  if [[ $rc -eq 3 && $PLAN_GATE -ne 0 ]]; then RULESETS="[]"; say "  rulesets not available on this plan"
+  else die "cannot list rulesets (read class ${rc}); not guessing"; fi
+fi
+jq -e 'type=="array"' <<<"$RULESETS" >/dev/null 2>&1 || die "ruleset list is not a JSON array"
+MAIN_ID="$(jq -r --arg n "$MAIN_RULESET" '[.[] | select(.name==$n and .target=="branch") | .id][0] // empty' <<<"$RULESETS")"
+TAG_ID="$(jq -r --arg n "$TAG_RULESET" '[.[] | select(.name==$n and .target=="tag") | .id][0] // empty' <<<"$RULESETS")"
 OTHER="$(jq -r --arg n "$MAIN_RULESET" --arg t "$TAG_RULESET" '[.[] | select(.name!=$n and .name!=$t) | "\(.name)(\(.target),\(.enforcement))"] | join(", ")' <<<"$RULESETS")"
-[[ -n "$OTHER" ]] && say "  other rulesets left untouched: ${OTHER}"
+[[ -z "$OTHER" ]] || say "  other rulesets left untouched: ${OTHER}"
 
 EXISTING_MAIN='{}'
-if [[ -n "$MAIN_ID" ]]; then EXISTING_MAIN="$(api_get "${R}/rulesets/${MAIN_ID}")" || EXISTING_MAIN='{}'; fi
+if [[ -n "$MAIN_ID" ]]; then
+  require_id "$MAIN_ID"
+  EXISTING_MAIN="$(api_get "${R}/rulesets/${MAIN_ID}")" || die "ruleset ${MAIN_ID} exists but its detail cannot be read; not guessing"
+  jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_MAIN" >/dev/null 2>&1 || die "ruleset ${MAIN_ID} detail is malformed"
+fi
 
-# Desired: merge with any existing ruleset of the same name, keeping the stricter value.
+# Desired: merge with the existing ruleset of the same name. Every existing parameter is kept.
 DESIRED_MAIN="$(jq -c --arg name "$MAIN_RULESET" '
   def pr: ((.rules // []) | map(select(.type=="pull_request")) | .[0].parameters) // {};
   (pr) as $p
@@ -148,13 +271,13 @@ DESIRED_MAIN="$(jq -c --arg name "$MAIN_RULESET" '
       bypass_actors: [],
       conditions: { ref_name: {
         include: ((((.conditions.ref_name.include) // []) + ["~DEFAULT_BRANCH"]) | unique),
-        exclude: ((.conditions.ref_name.exclude) // [])
+        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
       }},
       rules: (
         ((.rules // []) | map(select(.type != "pull_request" and .type != "deletion" and .type != "non_fast_forward")))
         + [ {type: "deletion"}, {type: "non_fast_forward"},
-            {type: "pull_request", parameters: (($p | del(.required_reviewers)) + {
-              required_approving_review_count: ([($p.required_approving_review_count // 0), 0] | max),
+            {type: "pull_request", parameters: ($p + {
+              required_approving_review_count: ($p.required_approving_review_count // 0),
               dismiss_stale_reviews_on_push: true,
               require_code_owner_review: ($p.require_code_owner_review // false),
               require_last_push_approval: ($p.require_last_push_approval // false),
@@ -162,69 +285,68 @@ DESIRED_MAIN="$(jq -c --arg name "$MAIN_RULESET" '
             })} ]
       )
     }' <<<"$EXISTING_MAIN")"
-
-main_compliant() {  # $1 = ruleset JSON
-  jq -e '
-    .enforcement=="active" and ((.bypass_actors // []) | length)==0
-    and ((.conditions.ref_name.include // []) | index("~DEFAULT_BRANCH") != null or index("refs/heads/main") != null)
-    and ((["deletion","non_fast_forward","pull_request"] - [.rules[].type]) | length)==0
-    and ((.rules[] | select(.type=="pull_request") | .parameters
-          | .dismiss_stale_reviews_on_push and .required_review_thread_resolution) // false)
-  ' <<<"$1" >/dev/null 2>&1
-}
+if [[ -n "$MAIN_ID" ]]; then
+  assert_no_weakening "$EXISTING_MAIN" "$DESIRED_MAIN" || die "desired main ruleset would weaken the existing one; refusing"
+fi
 
 if [[ -n "$MAIN_ID" ]] && main_compliant "$EXISTING_MAIN"; then
   row P0-1 OK "ruleset ${MAIN_RULESET} (id ${MAIN_ID}) active, empty bypass, PR + no force push + no deletion"
-elif [[ $PAID_ONLY -eq 1 ]]; then
-  row P0-1 UNSUPPORTED "rulesets on a private user repository need GitHub Pro"; UNSUPPORTED=1
+elif [[ $PLAN_GATE -ne 0 ]]; then
+  plan_gate_row P0-1 "rulesets"
 elif [[ "$MODE" == "verify" ]]; then
-  row P0-1 MISSING "ruleset ${MAIN_RULESET} absent or not compliant"; NONCOMPLIANT=1
+  row P0-1 MISSING "ruleset ${MAIN_RULESET} absent or not compliant (bypass_actors readable, empty, no excluded main/default)"; NONCOMPLIANT=1
 elif [[ -n "$MAIN_ID" ]]; then
-  api_write PUT "${R}/rulesets/${MAIN_ID}" "$DESIRED_MAIN" || NONCOMPLIANT=1
-  row P0-1 CHANGE "tighten ruleset ${MAIN_RULESET}"
+  do_write P0-1 PUT "${R}/rulesets/${MAIN_ID}" "$DESIRED_MAIN" "tighten ruleset ${MAIN_RULESET}"
 else
-  api_write POST "${R}/rulesets" "$DESIRED_MAIN" || NONCOMPLIANT=1
-  row P0-1 CHANGE "create ruleset ${MAIN_RULESET}"
+  do_write P0-1 POST "${R}/rulesets" "$DESIRED_MAIN" "create ruleset ${MAIN_RULESET}"
+fi
+
+if [[ "$MODE" == "verify" && $PLAN_GATE -eq 0 ]]; then
+  rc=0; EFFECTIVE="$(api_get "${R}/rules/branches/${DEFAULT_BRANCH}")" || rc=$?
+  if [[ $rc -ne 0 ]]; then row P0-1 UNKNOWN "effective rules on ${DEFAULT_BRANCH} not readable"; NONCOMPLIANT=1
+  else
+    for t in deletion non_fast_forward pull_request; do
+      if jq -e --arg t "$t" 'map(.type) | index($t) != null' <<<"$EFFECTIVE" >/dev/null 2>&1; then row P0-1 OK "effective rule on ${DEFAULT_BRANCH}: ${t}"
+      else row P0-1 MISSING "effective rule missing on ${DEFAULT_BRANCH}: ${t}"; NONCOMPLIANT=1; fi
+    done
+  fi
 fi
 
 # 4. Tag ruleset (P0-2) ----------------------------------------------------
 say "-- P0-2 tag ruleset"
-TAG_ID="$(jq -r --arg n "$TAG_RULESET" '.[] | select(.name==$n and .target=="tag") | .id' <<<"$RULESETS" | head -1)"
 EXISTING_TAG='{}'
-if [[ -n "$TAG_ID" ]]; then EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || EXISTING_TAG='{}'; fi
-DESIRED_TAG="$(jq -c --arg name "$TAG_RULESET" --argjson admin "$ADMIN_ROLE_ID" '
-  ( if has("bypass_actors")
-      then [ (.bypass_actors // [])[] | select(.actor_type=="RepositoryRole" and .actor_id==$admin) ]   # only ever narrows
+if [[ -n "$TAG_ID" ]]; then
+  require_id "$TAG_ID"
+  EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || die "ruleset ${TAG_ID} exists but its detail cannot be read; not guessing"
+  jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_TAG" >/dev/null 2>&1 || die "ruleset ${TAG_ID} detail is malformed"
+fi
+HAVE_TAG=false; [[ -z "$TAG_ID" ]] || HAVE_TAG=true
+DESIRED_TAG="$(jq -c --arg name "$TAG_RULESET" --argjson admin "$ADMIN_ROLE_ID" --argjson have "$HAVE_TAG" '
+  ( if $have
+      then [ (.bypass_actors // [])[] | select(.actor_type=="RepositoryRole" and .actor_id==$admin) ]   # only ever narrows; unreadable -> []
       else [ {actor_id: $admin, actor_type: "RepositoryRole", bypass_mode: "always"} ] end ) as $bypass
   | {
       name: $name, target: "tag", enforcement: "active", bypass_actors: $bypass,
       conditions: { ref_name: {
         include: ((((.conditions.ref_name.include) // []) + ["refs/tags/v*"]) | unique),
-        exclude: ((.conditions.ref_name.exclude) // [])
+        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
       }},
       rules: ( ((.rules // []) | map(select(.type as $t | ["creation","update","deletion","non_fast_forward"] | index($t) | not)))
                + [ {type:"creation"}, {type:"update"}, {type:"deletion"}, {type:"non_fast_forward"} ] )
     }' <<<"$EXISTING_TAG")"
-tag_compliant() {
-  jq -e --argjson admin "$ADMIN_ROLE_ID" '
-    .enforcement=="active"
-    and ((.conditions.ref_name.include // []) | index("refs/tags/v*") != null)
-    and ((["creation","update","deletion","non_fast_forward"] - [.rules[].type]) | length)==0
-    and ([(.bypass_actors // [])[] | select(.actor_type!="RepositoryRole" or .actor_id!=$admin)] | length)==0
-  ' <<<"$1" >/dev/null 2>&1
-}
+if [[ -n "$TAG_ID" ]]; then
+  assert_no_weakening "$EXISTING_TAG" "$DESIRED_TAG" || die "desired tag ruleset would weaken the existing one; refusing"
+fi
 if [[ -n "$TAG_ID" ]] && tag_compliant "$EXISTING_TAG"; then
   row P0-2 OK "ruleset ${TAG_RULESET} (id ${TAG_ID}) active; bypass limited to Repository admin"
-elif [[ $PAID_ONLY -eq 1 ]]; then
-  row P0-2 UNSUPPORTED "rulesets on a private user repository need GitHub Pro"; UNSUPPORTED=1
+elif [[ $PLAN_GATE -ne 0 ]]; then
+  plan_gate_row P0-2 "rulesets"
 elif [[ "$MODE" == "verify" ]]; then
   row P0-2 MISSING "ruleset ${TAG_RULESET} absent or not compliant"; NONCOMPLIANT=1
 elif [[ -n "$TAG_ID" ]]; then
-  api_write PUT "${R}/rulesets/${TAG_ID}" "$DESIRED_TAG" || NONCOMPLIANT=1
-  row P0-2 CHANGE "tighten ruleset ${TAG_RULESET}"
+  do_write P0-2 PUT "${R}/rulesets/${TAG_ID}" "$DESIRED_TAG" "tighten ruleset ${TAG_RULESET}"
 else
-  api_write POST "${R}/rulesets" "$DESIRED_TAG" || { NONCOMPLIANT=1; say "  if the bypass role is rejected on this account type, record P0-2 as UNSUPPORTED; do not drop the bypass silently"; }
-  row P0-2 CHANGE "create ruleset ${TAG_RULESET}"
+  do_write P0-2 POST "${R}/rulesets" "$DESIRED_TAG" "create ruleset ${TAG_RULESET} (if the bypass role is rejected, record UNSUPPORTED; never drop the bypass silently)"
 fi
 
 # 5. Code security (P0-3): enable only -------------------------------------
@@ -233,10 +355,11 @@ SA="$(jq -c '.security_and_analysis // null' <<<"$REPO_JSON")"
 for feat in secret_scanning secret_scanning_push_protection; do
   st="$(jq -r --arg f "$feat" 'if . == null then "unknown" else (.[$f].status // "unknown") end' <<<"$SA")"
   if [[ "$st" == "enabled" ]]; then row P0-3 OK "${feat} enabled"
-  elif [[ $PAID_ONLY -eq 1 ]]; then row P0-3 UNSUPPORTED "${feat} on a private user repository needs GitHub Secret Protection"; UNSUPPORTED=1
+  elif [[ $PLAN_GATE -ne 0 ]]; then plan_gate_row P0-3 "$feat"
   elif [[ "$MODE" == "verify" ]]; then row P0-3 MISSING "${feat} ${st}"; NONCOMPLIANT=1
-  else api_write PATCH "$R" "{\"security_and_analysis\":{\"${feat}\":{\"status\":\"enabled\"}}}" || NONCOMPLIANT=1
-       row P0-3 CHANGE "enable ${feat} (was ${st})"
+  else
+    body="$(jq -nc --arg f "$feat" '{security_and_analysis: {($f): {status: "enabled"}}}')"
+    do_write P0-3 PATCH "$R" "$body" "enable ${feat} (was ${st})"
   fi
 done
 
@@ -244,65 +367,79 @@ rc=0; api_get "${R}/vulnerability-alerts" >/dev/null || rc=$?
 case $rc in
   0) row P0-3 OK "Dependabot alerts enabled" ;;
   4) if [[ "$MODE" == "verify" ]]; then row P0-3 MISSING "Dependabot alerts disabled"; NONCOMPLIANT=1
-     else api_write PUT "${R}/vulnerability-alerts" || NONCOMPLIANT=1; row P0-3 CHANGE "enable Dependabot alerts"; fi ;;
+     else do_write P0-3 PUT "${R}/vulnerability-alerts" "" "enable Dependabot alerts"; fi ;;
   *) row P0-3 UNKNOWN "Dependabot alerts status not readable"; NONCOMPLIANT=1 ;;
 esac
 
-PVR="$(api_get "${R}/private-vulnerability-reporting" | jq -r '.enabled // false' 2>/dev/null || echo unknown)"
-if [[ "$PVR" == "true" ]]; then row P0-3 OK "private vulnerability reporting enabled"
-elif [[ "$MODE" == "verify" ]]; then row P0-3 MISSING "private vulnerability reporting ${PVR}"; NONCOMPLIANT=1
-else api_write PUT "${R}/private-vulnerability-reporting" || NONCOMPLIANT=1; row P0-3 CHANGE "enable private vulnerability reporting"
+rc=0; PVR_JSON="$(api_get "${R}/private-vulnerability-reporting")" || rc=$?
+if [[ $rc -ne 0 ]]; then row P0-3 UNKNOWN "private vulnerability reporting not readable"; NONCOMPLIANT=1
+elif [[ "$(jq -r '.enabled // false' <<<"$PVR_JSON" 2>/dev/null || echo false)" == "true" ]]; then row P0-3 OK "private vulnerability reporting enabled"
+elif [[ "$MODE" == "verify" ]]; then row P0-3 MISSING "private vulnerability reporting disabled"; NONCOMPLIANT=1
+else do_write P0-3 PUT "${R}/private-vulnerability-reporting" "" "enable private vulnerability reporting"
 fi
 
 # 6. Repository merge options: auto-merge off --------------------------------
 if [[ "$(jq -r '.allow_auto_merge' <<<"$REPO_JSON")" == "false" ]]; then row REPO OK "auto-merge disabled"
 elif [[ "$MODE" == "verify" ]]; then row REPO MISSING "auto-merge enabled"; NONCOMPLIANT=1
-else api_write PATCH "$R" '{"allow_auto_merge":false}' || NONCOMPLIANT=1; row REPO CHANGE "disable auto-merge"
+else do_write REPO PATCH "$R" "$(jq -nc '{allow_auto_merge: false}')" "disable auto-merge"
 fi
 
 # 7. Actions policy (P0-4) -------------------------------------------------
 say "-- P0-4 actions policy"
-AP="$(api_get "${R}/actions/permissions")" || AP=""
-if [[ -z "$AP" ]]; then
+rc=0; AP="$(api_get "${R}/actions/permissions")" || rc=$?
+if [[ $rc -ne 0 ]]; then
   row P0-4 UNKNOWN "actions permissions not readable"; NONCOMPLIANT=1
 else
-  enabled="$(jq -r '.enabled' <<<"$AP")"; allowed="$(jq -r '.allowed_actions // "none"' <<<"$AP")"
+  enabled="$(jq -r '.enabled' <<<"$AP")"; allowed="$(jq -r '.allowed_actions // "unknown"' <<<"$AP")"
   pin="$(jq -r 'if has("sha_pinning_required") then (.sha_pinning_required|tostring) else "unsupported" end' <<<"$AP")"
   if [[ "$enabled" != "true" ]]; then
     row P0-4 MANUAL "Actions are disabled (stricter). A02 CI needs them; enabling is an owner decision, not changed here"
   else
+    need_put=0; put_ok=1; target="$allowed"
     case "$allowed" in
-      local_only) row P0-4 OK "allowed actions: local_only (stricter than required; A02 CI needs GitHub-owned actions — owner decision)" ;;
+      local_only) row P0-4 OK "allowed actions: local_only (stricter than required; A02 CI needs GitHub-owned actions: owner decision)" ;;
       selected)
-        SEL="$(api_get "${R}/actions/permissions/selected-actions" || echo '{}')"
-        row P0-4 OK "allowed actions: selected (list preserved: github_owned=$(jq -r '.github_owned_allowed' <<<"$SEL"), verified=$(jq -r '.verified_allowed' <<<"$SEL"), patterns=$(jq -r '(.patterns_allowed // []) | length' <<<"$SEL"))" ;;
-      *)
-        if [[ "$MODE" == "verify" ]]; then row P0-4 MISSING "allowed actions: ${allowed}"; NONCOMPLIANT=1
+        rc=0; SEL="$(api_get "${R}/actions/permissions/selected-actions")" || rc=$?
+        if [[ $rc -ne 0 ]]; then row P0-4 UNKNOWN "selected-actions list not readable"; NONCOMPLIANT=1
+        elif jq -e '.github_owned_allowed==true and .verified_allowed==false and ((.patterns_allowed // []) | length)==0' <<<"$SEL" >/dev/null 2>&1; then
+          row P0-4 OK "allowed actions: selected, GitHub-owned only"
         else
-          api_write PUT "${R}/actions/permissions" '{"enabled":true,"allowed_actions":"selected"}' || NONCOMPLIANT=1
-          api_write PUT "${R}/actions/permissions/selected-actions" '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":[]}' || NONCOMPLIANT=1
-          row P0-4 CHANGE "allowed actions ${allowed} -> selected (GitHub-owned only)"
+          row P0-4 REVIEW "selected list is not GitHub-owned-only (github_owned=$(jq -r '.github_owned_allowed' <<<"$SEL"), verified=$(jq -r '.verified_allowed' <<<"$SEL"), patterns=$(jq -r '(.patterns_allowed // []) | length' <<<"$SEL")); NOT changed, owner to review"
+          NONCOMPLIANT=1
         fi ;;
+      all)
+        if [[ "$MODE" == "verify" ]]; then row P0-4 MISSING "allowed actions: all"; NONCOMPLIANT=1
+        else need_put=1; target="selected"; fi ;;
+      *) row P0-4 UNKNOWN "allowed actions value unrecognised (${allowed}); no write attempted"; NONCOMPLIANT=1; put_ok=0 ;;
     esac
-    if [[ "$pin" == "true" ]]; then row P0-4 OK "full-SHA pinning required"
+    withpin=0
+    if [[ "$pin" == "true" ]]; then row P0-4 OK "full-SHA pinning required"; withpin=1
     elif [[ "$pin" == "unsupported" ]]; then row P0-4 UNSUPPORTED "SHA-pinning policy not offered by the API for this repository; enforced by review instead"; UNSUPPORTED=1
-    elif [[ "$MODE" == "verify" ]]; then row P0-4 MISSING "full-SHA pinning not required"; NONCOMPLIANT=1
-    else
-      cur_allowed="$allowed"; [[ "$cur_allowed" == "all" ]] && cur_allowed="selected"
-      if api_write PUT "${R}/actions/permissions" "{\"enabled\":true,\"allowed_actions\":\"${cur_allowed}\",\"sha_pinning_required\":true}"; then
-        row P0-4 CHANGE "require full-SHA pinning"
-      else UNSUPPORTED=1; row P0-4 UNSUPPORTED "SHA-pinning rejected by the API"; fi
+    elif [[ "$MODE" == "verify" || $put_ok -eq 0 ]]; then row P0-4 MISSING "full-SHA pinning not required"; NONCOMPLIANT=1
+    else withpin=1; need_put=1; fi
+    if [[ $need_put -eq 1 && $put_ok -eq 1 && "$MODE" != "verify" ]]; then
+      body="$(jq -nc --arg a "$target" --argjson p "$withpin" '{enabled: true, allowed_actions: $a} + (if $p == 1 then {sha_pinning_required: true} else {} end)')"
+      do_write P0-4 PUT "${R}/actions/permissions" "$body" "actions policy: allowed_actions=${target}, sha pinning kept/required"
+      if [[ "$allowed" == "all" && ( "$WRITE_RESULT" == "OK" || "$WRITE_RESULT" == "DRY" ) ]]; then
+        do_write P0-4 PUT "${R}/actions/permissions/selected-actions" \
+          "$(jq -nc '{github_owned_allowed: true, verified_allowed: false, patterns_allowed: []}')" "selected list: GitHub-owned only"
+      fi
+      if [[ "$MODE" == "apply" && "$WRITE_RESULT" == "OK" && $withpin -eq 1 ]]; then
+        rc=0; AP2="$(api_get "${R}/actions/permissions")" || rc=$?
+        if [[ $rc -eq 0 && "$(jq -r '.sha_pinning_required // false' <<<"$AP2")" == "true" ]]; then row P0-4 OK "read-back: full-SHA pinning required"
+        else row P0-4 FAILED "read-back: full-SHA pinning not confirmed"; NONCOMPLIANT=1; fi
+      fi
     fi
   fi
 fi
 
-WF="$(api_get "${R}/actions/permissions/workflow")" || WF=""
-if [[ -z "$WF" ]]; then row P0-4 UNKNOWN "workflow token permissions not readable"; NONCOMPLIANT=1
+rc=0; WF="$(api_get "${R}/actions/permissions/workflow")" || rc=$?
+if [[ $rc -ne 0 ]]; then row P0-4 UNKNOWN "workflow token permissions not readable"; NONCOMPLIANT=1
 elif [[ "$(jq -r '.default_workflow_permissions' <<<"$WF")" == "read" && "$(jq -r '.can_approve_pull_request_reviews' <<<"$WF")" == "false" ]]; then
   row P0-4 OK "GITHUB_TOKEN default read; Actions cannot approve PRs"
 elif [[ "$MODE" == "verify" ]]; then row P0-4 MISSING "workflow token permissions too broad"; NONCOMPLIANT=1
-else api_write PUT "${R}/actions/permissions/workflow" '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}' || NONCOMPLIANT=1
-     row P0-4 CHANGE "GITHUB_TOKEN default read; Actions cannot approve PRs"
+else do_write P0-4 PUT "${R}/actions/permissions/workflow" \
+       "$(jq -nc '{default_workflow_permissions: "read", can_approve_pull_request_reviews: false}')" "GITHUB_TOKEN default read; Actions cannot approve PRs"
 fi
 
 rc=0; FORK="$(api_get "${R}/actions/permissions/fork-pr-contributor-approval")" || rc=$?
@@ -310,57 +447,45 @@ if [[ $rc -eq 4 ]]; then row P0-4 UNSUPPORTED "fork PR approval policy not offer
 elif [[ $rc -ne 0 ]]; then row P0-4 UNKNOWN "fork PR approval policy not readable"; NONCOMPLIANT=1
 elif [[ "$(jq -r '.approval_policy' <<<"$FORK")" == "all_external_contributors" ]]; then row P0-4 OK "fork PR workflows need approval for all external contributors"
 elif [[ "$MODE" == "verify" ]]; then row P0-4 MISSING "fork PR approval policy $(jq -r '.approval_policy' <<<"$FORK")"; NONCOMPLIANT=1
-else api_write PUT "${R}/actions/permissions/fork-pr-contributor-approval" '{"approval_policy":"all_external_contributors"}' || NONCOMPLIANT=1
-     row P0-4 CHANGE "fork PR approval: all external contributors"
+else do_write P0-4 PUT "${R}/actions/permissions/fork-pr-contributor-approval" \
+       "$(jq -nc '{approval_policy: "all_external_contributors"}')" "fork PR approval: all external contributors"
 fi
 
 # 8. Read-only inventory (counts only, never values) ------------------------
 say "-- inventory (read-only)"
 for ep in actions/secrets actions/variables actions/runners environments; do
-  n="$(api_get "${R}/${ep}" | jq -r '.total_count // "?"' 2>/dev/null || echo "not readable")"
+  rc=0; INV="$(api_get "${R}/${ep}")" || rc=$?
+  if [[ $rc -eq 0 ]]; then n="$(jq -r '.total_count // "?"' <<<"$INV" 2>/dev/null || echo '?')"; else n="not readable"; fi
   row INV INFO "${ep}: ${n}"
 done
 row INV INFO "merge methods: merge=$(jq -r .allow_merge_commit <<<"$REPO_JSON") squash=$(jq -r .allow_squash_merge <<<"$REPO_JSON") rebase=$(jq -r .allow_rebase_merge <<<"$REPO_JSON") (unchanged)"
+rc=0; api_get "${R}/branches/${DEFAULT_BRANCH}/protection" >/dev/null || rc=$?
+case $rc in
+  0) row INV INFO "classic branch protection on ${DEFAULT_BRANCH}: present (read-only, never modified)" ;;
+  4) row INV INFO "classic branch protection on ${DEFAULT_BRANCH}: none (HTTP 404; read-only)" ;;
+  *) row INV INFO "classic branch protection on ${DEFAULT_BRANCH}: not readable (read-only)" ;;
+esac
 
-# 9. CODEOWNERS (P0-5) and code-owner review (P0-6) — not changed by this script
+# 9. CODEOWNERS (P0-5) and code-owner review (P0-6): not changed by this script
 say "-- P0-5 / P0-6"
 rc=0; CO="$(api_get "${R}/contents/.github/CODEOWNERS?ref=${DEFAULT_BRANCH}")" || rc=$?
 if [[ $rc -eq 0 ]]; then
-  CO_SHA="$(jq -r '.sha' <<<"$CO")"
-  PROP_SHA="$(api_get "${R}/contents/docs/governance/CODEOWNERS.proposed?ref=${DEFAULT_BRANCH}" | jq -r '.sha' 2>/dev/null || echo none)"
-  ERRS="$(api_get "${R}/codeowners/errors?ref=${DEFAULT_BRANCH}" | jq -r '.errors | length' 2>/dev/null || echo "?")"
-  row P0-5 OK ".github/CODEOWNERS on main (matches proposal: $([[ "$CO_SHA" == "$PROP_SHA" ]] && echo yes || echo no); syntax errors: ${ERRS})"
+  CO_SHA="$(jq -r '.sha // "none"' <<<"$CO")"
+  rc=0; PROP="$(api_get "${R}/contents/docs/governance/CODEOWNERS.proposed?ref=${DEFAULT_BRANCH}")" || rc=$?
+  if [[ $rc -eq 0 ]]; then PROP_SHA="$(jq -r '.sha // "none2"' <<<"$PROP")"; else PROP_SHA="none2"; fi
+  rc=0; ERRJ="$(api_get "${R}/codeowners/errors?ref=${DEFAULT_BRANCH}")" || rc=$?
+  if [[ $rc -eq 0 ]]; then ERRS="$(jq -r '(.errors // []) | length' <<<"$ERRJ" 2>/dev/null || echo '?')"; else ERRS="?"; fi
+  SAME=no; [[ "$CO_SHA" == "$PROP_SHA" ]] && SAME=yes
+  if [[ "$ERRS" == "0" && "$SAME" == "yes" ]]; then row P0-5 OK ".github/CODEOWNERS on main matches the proposal; syntax errors: 0"
+  else row P0-5 REVIEW ".github/CODEOWNERS on main: matches proposal=${SAME}; syntax errors=${ERRS}; human review needed"; NONCOMPLIANT=1; fi
 else
   row P0-5 MANUAL "no .github/CODEOWNERS on main: copy docs/governance/CODEOWNERS.proposed in a human-authored PR"
   NONCOMPLIANT=1
 fi
 row P0-6 DEFERRED "Require review from Code Owners stays OFF while §2a applies (D-A); not changed"
 
-# 10. Post-apply verification ---------------------------------------------
-if [[ "$MODE" == "apply" ]]; then
-  say "-- verification after apply"
-  EFFECTIVE="$(api_get "${R}/rules/branches/${DEFAULT_BRANCH}" || echo '[]')"
-  for t in deletion non_fast_forward pull_request; do
-    if jq -e --arg t "$t" 'map(.type) | index($t) != null' <<<"$EFFECTIVE" >/dev/null; then row VERIFY OK "main effective rule: ${t}"
-    else row VERIFY FAIL "main effective rule missing: ${t}"; NONCOMPLIANT=1; fi
-  done
-  RS2="$(api_get "${R}/rulesets?includes_parents=false&per_page=100" || echo '[]')"
-  MID="$(jq -r --arg n "$MAIN_RULESET" '.[] | select(.name==$n) | .id' <<<"$RS2" | head -1)"
-  if [[ -n "$MID" ]] && main_compliant "$(api_get "${R}/rulesets/${MID}")"; then row VERIFY OK "${MAIN_RULESET} compliant"; else row VERIFY FAIL "${MAIN_RULESET} not compliant"; NONCOMPLIANT=1; fi
-  TID="$(jq -r --arg n "$TAG_RULESET" '.[] | select(.name==$n) | .id' <<<"$RS2" | head -1)"
-  if [[ -n "$TID" ]] && tag_compliant "$(api_get "${R}/rulesets/${TID}")"; then row VERIFY OK "${TAG_RULESET} compliant"; else row VERIFY FAIL "${TAG_RULESET} not compliant"; NONCOMPLIANT=1; fi
-  R2="$(api_get "$R")"
-  for feat in secret_scanning secret_scanning_push_protection; do
-    st="$(jq -r --arg f "$feat" '.security_and_analysis[$f].status // "unknown"' <<<"$R2")"
-    [[ "$st" == "enabled" ]] && row VERIFY OK "${feat} enabled" || { row VERIFY FAIL "${feat} ${st}"; NONCOMPLIANT=1; }
-  done
-  say "Re-run with --verify for a clean, read-only compliance report."
-fi
-
 # Report --------------------------------------------------------------------
-say ""
-say "== Report (${MODE}) =="
-printf '%s\n' "${REPORT[@]}"
+print_report
 cat <<'EOF'
 
 Manual steps (human only; this script never pushes):
@@ -376,6 +501,17 @@ Manual steps (human only; this script never pushes):
   P0-7  Interim single-maintainer model (§2a): 0 required approvals is intentional.
 EOF
 
-if [[ $NONCOMPLIANT -ne 0 && "$MODE" != "dry-run" ]]; then exit 2; fi
-if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED on this account or plan; record them as such."; fi
-exit 0
+case "$MODE" in
+  apply)
+    say ""
+    say "-- complete re-check in --verify mode on fresh reads"
+    vrc=0; bash "$SELF" --verify || vrc=$?
+    exit "$vrc" ;;
+  verify)
+    if [[ $NONCOMPLIANT -ne 0 ]]; then exit 2; fi
+    if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED on this account or plan; record them as such."; exit 3; fi
+    exit 0 ;;
+  *)
+    if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED on this account or plan; record them as such."; fi
+    exit 0 ;;
+esac
