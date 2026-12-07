@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Item | F01/A02 (GitHub **#3**; F01 tracking **#33**). Requirement R01 (foundation). |
-| Status | **Scope approved by the Product Owner on 2026-12-07**, subject to decisions D1–D7, which are recorded in docs/state.md and applied below. **Not started:** the prerequisites in §7 are open. |
+| Status | **Scope approved by the Product Owner on 2026-12-07**, subject to decisions D1–D7 and the follow-up decisions and findings of the same day (Phase 2 deferral, CI egress, Keycloak 26.3.5, A02-06, A02-07, GOV-01). All are recorded in docs/state.md and applied below. **Not started:** the prerequisites in §7 are open. |
 | Base | `main` at `8f79166` (A01 accepted; TOOL-001 and TOOL-002 merged) |
 | Backlog acceptance | "Reproduce clean builds and migrations. Demonstrate a failing check blocks the candidate." |
 | Sources | ADR-0001 (D1–D8 approved); F01.md §2, §4, §8.1, §9, §10; foundation.md; github-governance.md; owner decisions in docs/state.md |
@@ -41,13 +41,32 @@
 | SC-23 | No outbound dialer, SMTP or webhook. The test profile refuses non-capture sinks. |
 | SC-24 harness | Security-event stream with an in-process limiter, plus the test harness. The events themselves arrive in A03 and A04. |
 | Clean build | From a fresh clone: `make bootstrap up`, then `make test`, then `make verify`, all green. All five CI jobs green. |
-| Failing check blocks | test-engineer's CI-gate test turns `test-backend` red on a disposable branch. The administrator's GATE (a)–(e) after Phase 1 proves that a red check blocks the merge. |
+| Failing check blocks | test-engineer's CI-gate test turns `test-backend` red on a disposable branch. After Phase 1, the administrator's GATE (a), (c) and (e) prove that a red check, a direct push and a missing check each block. GATE (b) and (d) are recorded as **DEFERRED** (§2, step 9). |
 
-**Permitted paths.** These go in `docs/evidence/F01-A02.md`:
-- `backend/*`, `web/*`, `contracts/*`, `deploy/local/*`, `tests/e2e/*`;
-- `scripts/bootstrap-local` and `scripts/verify-candidate`;
-- the exact literals `Makefile`, `.github/workflows/ci.yml` and `.gitignore` (the last two are GUARDED);
+**Permitted paths.** These go in `docs/evidence/F01-A02.md`.
+
+**Component directories** (the only globs):
+- `backend/*`, `web/*`, `contracts/*`, `deploy/local/*` and `tests/e2e/*`.
+
+**Validation scripts and their tests, as exact literals (finding A02-07):**
+
+| Script | Purpose | Test |
+|---|---|---|
+| `scripts/bootstrap-local` | local secrets and certificates (`make bootstrap`) | covered by `make test` and CI `verify-e2e` |
+| `scripts/verify-candidate` | isolated dependency verification (§6) | covered by `make verify` |
+| `scripts/ci_trusted_tools.py` | runs `main`'s tooling against the candidate (§5, A02-06) | `tests/scripts/test_ci_trusted_tools.py` |
+| `scripts/lint_migrations.py` | migration-additivity lint | `tests/scripts/test_lint_migrations.py` |
+| `scripts/lint_routes.py` | route and flag lint (no `test-login`, no bypass variable) | `tests/scripts/test_lint_routes.py` |
+| `scripts/scan_canary.py` | SC-17h log canary scan | `tests/scripts/test_scan_canary.py` |
+| `scripts/check_licences.py` and `scripts/licence-allowlist.txt` | licence gate on the syft inventory | `tests/scripts/test_check_licences.py` |
+| `scripts/check_release_binary.py` | no test-hook symbols, and no test tag in `go version -m` | `tests/scripts/test_check_release_binary.py` |
+
+**Other exact literals:**
+- `Makefile`;
+- `.github/workflows/ci.yml` and `.gitignore` (both GUARDED);
 - `README.md` (the local-setup section).
+
+There are no other wildcards. A script or test not listed here needs a brief amendment.
 
 **Not permitted:**
 - `.github/CODEOWNERS` (separate governance PR);
@@ -62,7 +81,7 @@ One writer at a time. The lead checks each diff, and `check-diff` runs after eac
 2. **lead + security-lead: dependency verification (§3), before anything is installed.** Record, for each entry: the exact version, its source, licence, vulnerability status and checksum or digest. Anything that fails, or anything not in §3: **stop and ask**.
 3. **platform-engineer:**
    - `deploy/local/`: compose, the role-bootstrap SQL, the realm template and the app image;
-   - `scripts/bootstrap-local`, `scripts/verify-candidate` and the `Makefile`;
+   - `scripts/bootstrap-local`, `scripts/verify-candidate`, the `Makefile`, and the validation scripts in §1, each with its test in `tests/scripts/` written red first;
    - `.github/workflows/ci.yml` (§5);
    - the `.gitignore` additions.
 4. **api-engineer:**
@@ -78,7 +97,11 @@ One writer at a time. The lead checks each diff, and `check-diff` runs after eac
    - all CI jobs green on the PR, plus the CI-gate demonstration.
 7. **Review:** security-lead (CI, trust boundaries, CO paths, dependencies, database identities), then review-lead (acceptance), then `/sd-review F01 A02`.
 8. **Close:** `/sd-close F01 A02`. This produces the PR, which refs #3 and #33, and stops for **human merge**.
-9. **Administrator:** Phase 1 (required checks), then Phase 2 (GATE (a)–(e)), recorded in F01-A02. **A02 is not closed before Phase 2.**
+9. **Administrator:** Phase 1 (required checks), then Phase 2, recorded in F01-A02.
+   - **GATE (a), (c) and (e) are mandatory for closing A02.**
+   - **GATE (b) and (d) are recorded as DEFERRED, never PASS,** while the single-maintainer exception applies.
+   - They must be activated and run when an independent reviewer is onboarded, and in any case before production deployment.
+   - **A02 is not closed before (a), (c) and (e) are recorded.**
 
 ## 3. Dependencies and versions (owner Decision 2)
 
@@ -104,7 +127,7 @@ One writer at a time. The lead checks each diff, and `check-diff` runs after eac
 | ESLint, typescript-eslint, eslint-plugin-react-hooks | lint | latest | MIT | **Approved in principle.** The two plugins are needed for TypeScript and React rules. Confirm them at step 2, or drop them. |
 | @axe-core/playwright (axe-core) | accessibility checks in E2E | latest 4.x | **MPL-2.0** | **Approved in principle, subject to licence review.** It is a test-only dependency and is not distributed. |
 | PostgreSQL | database | **18**: the latest supported minor, chosen after verifying the version, compatibility and vulnerability status | PostgreSQL | **Approved (D1)** for local and pilot |
-| Keycloak (local only) | local OIDC | a supported current release, pinned by digest | Apache-2.0 | **Local only.** Parity with the central Keycloak is **not claimed** (D7, §7). |
+| Keycloak | local and integration OIDC | **26.3.5**: the official image `quay.io/keycloak/keycloak:26.3.5`, pinned by a **verified digest** | Apache-2.0 | **Compatibility baseline** (D7 resolved: this is the central production version). Step 2 reviews the Keycloak security advisories and patch status for 26.3.x. The baseline is **not upgraded silently**: if a fix needs a newer patch, the lead asks the owner. A03 tests use standard OIDC behaviour so that newer patched releases stay compatible. |
 | distroless `static` (nonroot) | app runtime image | digest-pinned | Apache-2.0 | **Approved in principle** |
 | gitleaks v8 | secret scan | checksum-verified release binary | MIT | **Approved in principle** |
 | Redocly CLI | OpenAPI lint | latest, npm devDependency | MIT | **Approved in principle** |
@@ -138,7 +161,7 @@ The `Makefile` is a thin wrapper; each target is one script or one command. GNU 
 | `make bootstrap` | `scripts/bootstrap-local`. Generates the local CA, TLS certificates, the Keycloak client secret, synthetic user passwords, database role passwords, and cookie and encryption keys into the git-ignored `local-data/` (directory `0700`, files `0600`). Renders the realm from the placeholder template. Idempotent. | No |
 | `make up` | Brings up PostgreSQL and Keycloak with compose, then runs `bootstrap-roles.sql` | No (images only) |
 | `make dev` | `aegis migrate up` as `aegis_migrator`, then `aegis serve` as `aegis_app`. Go tests and `dev` embed a minimal committed test index, so no web build is needed. | No |
-| `make test` | `go vet`, `go test -race ./...` (integration tests against the local PostgreSQL), and `check_kit.py`. Web tests run only in `make verify`. | No |
+| `make test` | `go vet`, `go test -race ./...` (integration tests against the local PostgreSQL), `python3 -B -m unittest discover -s tests/scripts`, and `check_kit.py`. Web tests run only in `make verify`. | No |
 | `make verify` | `scripts/verify-candidate` (§6): web build, type-check, lint, Vitest, Playwright and axe in an isolated worktree, then `check-diff` in the authoring tree | **No**. Installs happen outside the repository only. |
 | `make build` | Builds the release binary, with the real SPA embedded, and the app image, using `verify-candidate --build` in the isolated worktree. The image is digest-recorded. | No |
 | `make down` | `compose down`. `make down RESET=1` also removes the volumes and `local-data/`. | — |
@@ -173,17 +196,30 @@ validate ──┬── test-backend
 **`validate`: the scope gate, run with trusted-base tooling**
 1. **Check out the PR head**, not the merge ref: `ref: ${{ github.event.pull_request.head.sha }}`, `fetch-depth: 0`, `persist-credentials: false`. HEAD is then detached at the PR head SHA.
 2. **Refresh the trusted base ref:** `git fetch --no-tags origin +refs/heads/main:refs/heads/main`. The trusted base is computed by the gate as `merge-base HEAD refs/heads/main`, never taken from the event payload.
-3. **Load the trusted tooling** from `refs/heads/main`, not from the PR:
-   - `git show refs/heads/main:scripts/sd_scope.py > "$RUNNER_TEMP/sd_scope.py"`, and the same for `check_kit.py`;
-   - run both with `python3 -B` and the PR checkout as the working directory.
-   - A PR therefore cannot weaken the gate by editing these scripts.
+3. **Run `main`'s tooling against the candidate** (finding A02-06), through `scripts/ci_trusted_tools.py`.
+   - **The problem.** `check_kit.py` locates the repository from its own location (`Path(__file__).resolve().parents[1]`). A copy extracted into `RUNNER_TEMP` therefore inspects the wrong directory. The reviewer reproduced this as `FAIL /tmp/CLAUDE.md`.
+   - **The corrected design.** Trusted code (`main`) is kept separate from untrusted content (the candidate):
+     1. `git worktree add --detach "$RUNNER_TEMP/kit-candidate" "$HEAD_SHA"` creates a throwaway, full checkout of the PR head. `git archive` is not used, because an `export-ignore` attribute in the candidate could hide files.
+     2. Only the tool files in that worktree are replaced with `main`'s versions: `git show refs/heads/main:scripts/check_kit.py > "$RUNNER_TEMP/kit-candidate/scripts/check_kit.py"`.
+     3. Run `python3 -B "$RUNNER_TEMP/kit-candidate/scripts/check_kit.py"`. Its `parents[1]` is now the candidate worktree, so `main`'s code inspects the candidate's files.
+     4. Remove the worktree. The PR checkout used by the gate is never modified, so `check-diff` is unaffected.
+   - **`sd_scope.py`** finds the repository through `git rev-parse --show-toplevel` from its working directory. So `main`'s copy is written to `"$RUNNER_TEMP/sd_scope.py"` and run with the **PR checkout** as the working directory, after step 4. It needs that checkout's branch, index and working-tree state.
+   - **The runner script itself** (`scripts/ci_trusted_tools.py`) is executed from `main` (`git show refs/heads/main:…`). The single exception is the A02 PR that introduces it, which runs its own copy; this one-time bootstrap is recorded in F01-A02.
+   - **Regression test** `tests/scripts/test_ci_trusted_tools.py`, written red first against a fixture repository with its own `main`:
+     - **R1:** the candidate lacks a file the kit requires. Result: FAIL, and every path reported is inside the candidate worktree. Nothing is reported under the runner's temp directory, as in the `/tmp/CLAUDE.md` case.
+     - **R2:** the candidate replaces `scripts/check_kit.py` with a stub that always passes, **and** removes a required file. Result: FAIL, because `main`'s code ran.
+     - **R3:** a clean candidate. Result: PASS, and the SHA-256 of the executed `check_kit.py` equals that of `git show main:scripts/check_kit.py`.
+     - **R4:** the candidate replaces `scripts/sd_scope.py` with an always-pass stub and adds an out-of-scope file. Result: the trusted `check-diff` REJECTs with `PROTECTED scripts/sd_scope.py` and `OUT-OF-SCOPE`.
+     - **R5:** after every run, the PR checkout's HEAD, index and working tree are unchanged, and no extra worktree remains registered.
+     - **R6 (the reproduction, red):** the old design, with `check_kit.py` extracted directly into a temp directory, reports a path outside the candidate. This proves the test detects A02-06.
 4. **Identify the branch.**
    - The branch name comes from `github.head_ref` and is passed through `env:`, never interpolated into `run:`.
    - It must match `^[A-Za-z0-9._/-]{1,100}$`; otherwise the job fails.
    - Then `git switch -c "$HEAD_REF"` at the head SHA. This resolves the detached HEAD for the gate's branch checks.
 5. **Apply the branch policy** (table below).
 6. **Run the remaining checks**, none of which installs a dependency:
-   - trusted `check_kit.py`;
+   - trusted `check_kit.py` (step 3);
+   - `python3 -B -m unittest discover -s tests/scripts` (the stdlib validation-script tests);
    - gitleaks (a checksum-verified tool binary, fetched only after steps 1–5);
    - the additivity lint;
    - the route and flag lint (no `test-login`, no bypass environment variable).
@@ -212,7 +248,15 @@ validate ──┬── test-backend
 **CI isolation (Decision 6).**
 - GitHub-hosted ephemeral runners are **provisionally acceptable** for synthetic workloads.
 - CI must never hold production or deployment credentials, a cloud identity, write tokens, or corporate network access.
-- **Unrestricted hosted-runner egress is a temporary residual risk that needs the owner's explicit acceptance** (§7).
+- **Unrestricted hosted-runner egress (B8) was accepted temporarily** by the Product Owner on 2026-12-07, for synthetic development workloads only.
+  - **Conditions:**
+    - GitHub-hosted ephemeral runners;
+    - no production or deployment credentials;
+    - a read-only repository token;
+    - no cloud identity;
+    - SHA-pinned actions;
+    - no corporate network connectivity.
+  - **Expiry:** before pilot deployment, or when the CI trust boundary changes, whichever comes first.
 - These CI controls are **not** evidence of agent-container isolation, which is attested separately (RISK-06, part A).
 
 **Residual risk.**
@@ -248,8 +292,9 @@ The live status of these is tracked **outside this public repository**. No setti
 | 2 | CODEOWNERS, through the separate governance PR, then placed at `.github/CODEOWNERS` by the administrator | Proposed | Administrator |
 | 3 | RISK-06 part A: **agent-container isolation**, attested with `docs/plan/RISK-06-attestation.md` | Open. Blocks the build. | Administrator / Security Owner |
 | 4 | RISK-06 part B: CI constraints (§5), verified in the A02 review | Designed | security-lead, then the administrator |
-| 5 | **Acceptance of unrestricted hosted-runner egress** as a temporary residual risk (D6) | **Owner decision pending** | Product Owner |
-| 6 | **Central Keycloak version.** An integration prerequisite for A03 OIDC parity. A02 pins a local-only release and claims no compatibility (D7). | Pending | Identity Administrator |
+| 5 | Unrestricted hosted-runner egress (B8) | **Accepted temporarily** on the §5 conditions. It expires before pilot, or on a change to the CI trust boundary. It does **not** satisfy item 3. | Product Owner |
+| 6 | Central Keycloak version | **Resolved: 26.3.5** (Google Workspace upstream in production; not reproduced locally). The actual integration and security validation (OIDC, PKCE, token rotation, logout, session revocation) **remain required in A03**, before A03 is accepted. Local Keycloak uses synthetic identities, binds to `127.0.0.1` only and has no external access. | Identity Administrator (version); A03 (validation) |
+| 8 | GATE (b) and (d) | **DEFERRED, never PASS**, during the single-maintainer exception. They are activated when an independent reviewer is onboarded, and before production. | Administrator |
 | 7 | Dependency verification records in F01-A02 (§3) | At step 2 | lead + security-lead |
 
 ## 8. Risks and rollback
@@ -258,4 +303,5 @@ The live status of these is tracked **outside this public repository**. No setti
 - **Migrations:** migration `0001` is additive. Role bootstrap is idempotent. Down migrations are local only.
 - **Keycloak's CI cost** (estimated at 30–60 s and 0.5–1 GB) is measured in A02. If it is too slow, use a health-only smoke test until A03.
 - **A workflow that edits itself** (§5) remains a residual risk until code-owner review is independent, or until required workflows become available.
-- **CI egress** is a temporary residual risk; it needs owner acceptance (§7, item 5).
+- **CI egress** was accepted temporarily (§5). Review it before pilot, or on any change to the CI trust boundary.
+- **Keycloak baseline drift:** production may patch beyond 26.3.5. Any change to the baseline goes through the owner, and is re-validated in A03 or later.

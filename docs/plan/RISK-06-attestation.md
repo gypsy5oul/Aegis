@@ -16,7 +16,7 @@
 | A3 | Network egress is restricted independently of the agent: package registries, GitHub and documentation hosts only | A named network policy is in place, and one test request to a non-allowed host is refused | |
 | A4 | The agent cannot reach the corporate network or internal hosts | A test request to one internal host is refused | |
 | A5 | The agent's GitHub access is limited to this repository and cannot change settings, rulesets, collaborators or secrets | The Claude App's repository access is set to this repository only, and `docs/plan/github-governance.md` §5 still applies | |
-| A6 | The agent holds no merge authority by process. All merges are human-only; the one-time ratified exception was PR #41. | Procedural attestation. Under §2a this is **not** technically enforced. | |
+| A6 | The agent holds **no merge authority**. All merges are human decisions. Recorded exceptions: PR #41 was merged by the delivery-lead agent on the owner's explicit instruction and ratified as a one-time exception; PR #42 and PR #43 were merged under the owner's explicit delegation, recorded by the Product Owner and not performed by this delivery-lead session. **None of these grants Claude merge authority.** | Procedural attestation. Under §2a this is **not** technically enforced. GitHub records every merge under the owner's account, so agent and human merges cannot be told apart afterwards. | |
 | A7 | No real data: synthetic fixtures only; no customer tickets, exports or production logs are given to model sessions | Procedural attestation | |
 
 ## Part B: CI isolation (Decision 6; verified in the A02 review)
@@ -30,7 +30,7 @@
 | B5 | Every action is reviewed and pinned to a full commit SHA; every image is pinned by digest | `ci.yml` review | |
 | B6 | Approval is required for workflow runs from fork PRs | Actions settings | |
 | B7 | No production credentials, cloud identity or corporate network access from CI | The design (`ci.yml`), plus confirming that no cloud OIDC trust has been configured for this repository | |
-| B8 | **Unrestricted hosted-runner egress is accepted as a temporary residual risk.** The mitigations are B3 to B7. | **Explicit acceptance by the Product Owner**, with a date and an expiry or review point | |
+| B8 | **Unrestricted hosted-runner egress: accepted temporarily** by the Product Owner on 2026-12-07, for synthetic development workloads only. The conditions are B1, B3, B4, B5 and B7: GitHub-hosted ephemeral runners, no production or deployment credentials, a read-only token, no cloud identity, SHA-pinned actions, no corporate network. **It expires before pilot deployment, or when the CI trust boundary changes, whichever comes first.** It does not satisfy Part A. | Confirm that B1, B3, B4, B5 and B7 hold. Record the expiry trigger. | |
 
 ## Sign-off
 
