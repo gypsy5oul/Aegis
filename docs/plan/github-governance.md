@@ -25,12 +25,12 @@ So the bootstrap has three phases. During Phase 0 and Phase 1 the required check
 
 | # | Action | Setting (rulesets are preferred over classic branch protection) | Evidence to record in `docs/evidence/F01-A02.md` |
 |---|---|---|---|
-| P0-1 | Create a branch ruleset for `main`. **Enforcement: Active. Bypass list: empty**, so it also applies to administrators. | Require a pull request before merging. Required approvals: see P0-7. Dismiss stale approvals on new commits. Require approval of the most recent push. Require conversation resolution. Block force pushes. Restrict deletions. Require linear history (optional). | Screenshot or exported ruleset JSON (no tokens), with date and administrator name |
+| P0-1 | Create a branch ruleset for `main`. **Enforcement: Active. Bypass list: empty**, so it also applies to administrators. | Require a pull request before merging. Required approvals: see P0-7. Dismiss stale approvals on new commits. Require approval of the most recent push (**off while §2a applies**, D-A). Require conversation resolution. Block force pushes. Restrict deletions. Require linear history (optional). | Screenshot or exported ruleset JSON (no tokens), with date and administrator name |
 | P0-2 | Tag ruleset for `v*` | Restrict creation, update and deletion to administrators. Block force pushes. | As above |
 | P0-3 | Code security | Secret scanning **on**, push protection **on**, Dependabot alerts **on**, private vulnerability reporting **on** | Settings page record |
 | P0-4 | Actions policy | Default `GITHUB_TOKEN` permission **read**. "Allow GitHub Actions to create and approve pull requests" **off**. Allow only actions pinned to a full commit SHA, where offered. Require approval for workflows from fork PRs (all outside collaborators). | Settings page record |
-| P0-5 | Add `.github/CODEOWNERS` through a PR reviewed by the administrator. It covers every **CO** path in F01.md §2, plus `.github/`, `.claude/`, `CLAUDE.md`, `FIRST-SESSION.md`, `docs/decisions/`, `docs/security.md` and `scripts/check_kit.py`. The owner is the security owner (P0-7). The file is human-owned and is **not** written by an agent. | File content on `main` | Commit SHA |
-| P0-6 | Turn on "Require review from Code Owners" in the `main` ruleset | Ruleset | As P0-1 |
+| P0-5 | Add `.github/CODEOWNERS` through a PR reviewed by the administrator. It covers every **CO** path in F01.md §2, plus `.github/`, `.claude/`, `CLAUDE.md`, `FIRST-SESSION.md`, `docs/decisions/`, `docs/security.md` and `scripts/check_kit.py`. The owner is the security owner (P0-7). The file is human-owned and is **not** written by an agent. An agent-drafted proposal for review is in `docs/governance/CODEOWNERS.proposed`. The administrator copies it to `.github/CODEOWNERS` in a human-authored commit. | File content on `main` | Commit SHA |
+| P0-6 | Turn on "Require review from Code Owners" in the `main` ruleset. **Deferred while §2a applies (D-A).** | Ruleset | As P0-1 |
 | P0-7 | **Owner decision needed: reviewer identities.** GitHub never lets a PR's author approve their own PR. If agent PRs are opened under the administrator's own account, a second human with write access must approve, or the required approval count must be set knowingly. The security owner (the code owner) must be a person distinct from the PR author for "independent" review to mean anything. | — | The owner's decision on the approval count and on who fills the reviewer and code-owner roles. **Decided 2026-12-05: interim single-maintainer model, §2a.** The independent human reviewer is pending nomination. |
 | P0-8 | Verify GATE (c): attempt a direct push of a throwaway commit to `main` | — | Refusal message (redacted) |
 
@@ -47,8 +47,18 @@ One person currently holds the author-side and reviewer-side roles. GitHub never
 | Force pushes and deletion of `main` | **Blocked** (P0-1) |
 | Required human approvals | **0, temporarily** (P0-7). All other P0-1 rules stay on. |
 | Code-owner review | CODEOWNERS is still added (P0-5). While the code owner is also the author, code-owner review is **self-review**: recorded as such and never described as independent. |
+| Require review from Code Owners (P0-6) | **Off, temporarily** (owner decision D-A, 2026-12-07). CODEOWNERS stays in place to request review and record ownership. |
+| Require approval of the most recent reviewable push (P0-1) | **Off, temporarily** (D-A). With one human it would block every merge. |
+| Bypass list | **Empty**, the administrator included (D-A) |
 | Independent AI review | **Required by process** for every PR: security-lead and/or review-lead as the change requires, recorded in the PR's evidence file. |
 | Independent human security review | **Required before production** (docs/security.md "independent security assessment before internet launch"). |
+
+**Status.** D-A was decided by the owner on 2026-12-07. The settings are **not claimed as applied** until the administrator has verified them and recorded the verification (P0-8, F01-A02 evidence).
+
+**Phase 2 during this exception (owner decision, 2026-12-07).**
+- GATE (b) and (d) expect a code-owner block, so they are **deferred** while code-owner approval is off. They are recorded as **DEFERRED, never PASS**.
+- GATE (a), (c) and (e) remain **mandatory** for closing A02.
+- (b) and (d) are activated and run when an independent reviewer is onboarded, and in any case **before production deployment**.
 
 **Self-review exception** (docs/security.md: accountable human, scope, expiry, mitigation):
 - **Accountable human:** the Product Owner, as repository administrator.
@@ -78,7 +88,7 @@ GATE (F01.md §8.1) is run with disposable PRs that are closed without merging:
 | (d) | Edits `.github/workflows/ci.yml` | Code-owner review required |
 | (e) | Renames or deletes a required job | Merge blocked, because a required check never reports |
 
-**A02 is not closed** until Phase 2 is recorded in `docs/evidence/F01-A02.md` (RISK-05b).
+**A02 is not closed** until Phase 2 is recorded in `docs/evidence/F01-A02.md` (RISK-05b). While §2a applies, (b) and (d) are recorded as DEFERRED, never PASS (§2a).
 
 ## 5. What agents may and may not do
 
