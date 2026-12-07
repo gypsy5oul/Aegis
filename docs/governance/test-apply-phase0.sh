@@ -70,7 +70,7 @@ new_fixture() {
                       {"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active"}]'
   put "$P/rulesets/11" "$M_BASE"
   put "$P/rulesets/12" "$T_BASE"
-  put "$P/rules/branches/main" '[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"pull_request"}]'
+  put "$P/rules/branches/main" '[{"type":"deletion","ruleset_id":11},{"type":"non_fast_forward","ruleset_id":11},{"type":"pull_request","ruleset_id":11}]'
   put "$P/vulnerability-alerts" ''
   put "$P/private-vulnerability-reporting" '{"enabled":true}'
   put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}'
@@ -155,13 +155,31 @@ M_E='{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active
 put "$P/rulesets/11" "$M_E"
 run -- --verify; check "verify: exit 2" "$RC" 2; has "MISSING row" 'P0-1 +MISSING'
 run -- ; B="$(body_of PUT "$P/rulesets/11")"
-jqt "desired exclude drops ~DEFAULT_BRANCH and refs/heads/main, keeps others" '.conditions.ref_name.exclude==["refs/heads/wip/*"]' "$B"
+jqt "desired exclude is EMPTY (S3-SF1a)" '.conditions.ref_name.exclude==[]' "$B"
 new_fixture
 T_E='{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active","bypass_actors":[],
   "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":["refs/tags/v*"]}},
   "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}]}'
 put "$P/rulesets/12" "$T_E"
 run -- --verify; check "tag exclude refs/tags/v*: verify exit 2" "$RC" 2
+
+echo "(e2) S3-SF1: exclude must be EMPTY; effective rules must come from the main ruleset"
+new_fixture; put "$P/rulesets/11" "$(jq -c '.conditions.ref_name.exclude=["refs/heads/*"]' <<<"$M_BASE")"
+run -- --verify; check "main exclude refs/heads/*: exit 2" "$RC" 2; has "P0-1 MISSING" 'P0-1 +MISSING'
+new_fixture; put "$P/rulesets/12" "$(jq -c '.conditions.ref_name.exclude=["refs/tags/*"]' <<<"$T_BASE")"
+run -- --verify; check "tag exclude refs/tags/*: exit 2" "$RC" 2; has "P0-2 MISSING" 'P0-2 +MISSING'
+new_fixture; put "$P/rules/branches/main" '[{"type":"deletion","ruleset_id":99},{"type":"non_fast_forward","ruleset_id":99},{"type":"pull_request","ruleset_id":99}]'
+run -- --verify; check "effective rules only from another ruleset: exit 2" "$RC" 2; has "effective rule missing" 'effective rule missing'
+new_fixture; put "$P/rules/branches/main" '[{"type":"deletion","ruleset_id":11},{"type":"non_fast_forward","ruleset_id":11},{"type":"pull_request","ruleset_id":99}]'
+run -- --verify; check "one effective rule from another ruleset: exit 2" "$RC" 2
+new_fixture; put "$P/rulesets/11" "$(jq -c '.conditions.ref_name.exclude=["refs/heads/wip/*"]' <<<"$M_BASE")"
+run -- ; B="$(body_of PUT "$P/rulesets/11")"; jqt "dry-run PUT empties exclude (allowed: only tightens)" '.conditions.ref_name.exclude==[]' "$B"
+
+echo "(e3) S3-N4/N6: refusals happen before any write"
+new_fixture; put "$P/rulesets/12" "$(jq -c '.rules |= map(if .type=="update" then .parameters={"update_allows_fetch_and_merge":true} else . end)' <<<"$T_BASE")"
+run -- ; check "tag update rule with parameters: exit 1" "$RC" 1; hasnt "no WOULD lines" 'WOULD'; has "refusal names the clause" 'managed_params_changed'
+new_fixture; put "$P/rulesets/11" "$(jq -c '.bypass_actors=[{"actor_id":1,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$M_BASE")"; put "$P/rulesets/12" "$(jq -c '.rules |= map(if .type=="update" then .parameters={"update_allows_fetch_and_merge":true} else . end)' <<<"$T_BASE")"
+run -- ; check "main would be tightened, tag refused: exit 1" "$RC" 1; hasnt "no main PUT planned" 'WOULD'; nowrite "no write"
 
 echo "(f) selected-actions list has patterns_allowed [\"*\"]"
 new_fixture; put "$P/actions/permissions/selected-actions" '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":["*"]}'
@@ -272,19 +290,16 @@ jqt "tag builder: existing empty stays empty" '.bypass_actors==[]' "$(src build_
 jqt "tag builder: Repository role kept, Integration dropped" '[.bypass_actors[]|.actor_type]==["RepositoryRole"]' "$(src build_desired_tag "$T_MIXED")"
 jqt "tag builder: bypass absent -> []" '.bypass_actors==[]' "$(src build_desired_tag "$T_C")"
 jqt "tag builder: tag exclude of refs/tags/v* removed" '.conditions.ref_name.exclude==[]' "$(src build_desired_tag "$T_E")"
-check "no hard-coded admin role id remains" "$(grep -c 'ADMIN_ROLE_ID' "$SCRIPT")" 0
-# Static guard: every `do_write ... PUT .../rulesets/...` line is immediately preceded by an
-# assert_no_weakening call that dies on refusal, in the same if/elif branch.
-prev=""; nput=0; nbad=0
-while IFS= read -r line; do
-  if [[ "$line" =~ ^[[:space:]]*# ]]; then continue; fi
-  if [[ "$line" == *do_write*" PUT "*rulesets/* ]]; then
-    nput=$((nput+1)); if [[ "$prev" != *assert_no_weakening*"|| die"* ]]; then nbad=$((nbad+1)); echo "    unguarded: $line"; fi
-  fi
-  if [[ -n "${line//[[:space:]]/}" ]]; then prev="$line"; fi
-done <"$SCRIPT"
+check "no hard-coded admin role id remains" "$(grep -cw 'ADMIN_ROLE_ID' "$SCRIPT")" 0
+# Static guard (S3-N6): both assert_no_weakening calls (each dying on refusal) precede the first
+# do_write call site, and there are exactly two ruleset PUT call sites.
+nput="$(grep -cE '^[[:space:]]*do_write .* PUT .*rulesets/' "$SCRIPT")"
+last_assert="$(grep -nE '^[^#]*assert_no_weakening .*\|\| die' "$SCRIPT" | tail -n1 | cut -d: -f1)"
+first_write="$(grep -nE '^[^#]*do_write [A-Z0-9-]+ (PUT|POST|PATCH)' "$SCRIPT" | head -n1 | cut -d: -f1)"
 check "ruleset PUT call sites found (not vacuous)" "$nput" 2
-check "every ruleset PUT is guarded by assert_no_weakening" "$nbad" 0
+check "two assert_no_weakening calls that die" "$(grep -cE '^[^#]*assert_no_weakening .*\|\| die' "$SCRIPT")" 2
+check "all assertions precede the first write" "$([[ -n "$last_assert" && -n "$first_write" && "$last_assert" -lt "$first_write" ]] && echo yes || echo no)" yes
+check "pinning read-back keyed to the actions-permissions PUT result" "$(grep -c 'PERM_RESULT" == "OK"' "$SCRIPT")" 1
 check "no direct api_write to rulesets" "$(grep -cE 'api_write .*rulesets' "$SCRIPT")" 0
 check "no DELETE writes anywhere" "$(grep -cE '(do_write|api_write) .* DELETE ' "$SCRIPT")" 0
 check "gh -X only inside api_write" "$(grep -c 'gh api -X' "$SCRIPT")" 2
@@ -301,7 +316,21 @@ run -- ; B="$(body_of PUT "$P/rulesets/12")"
 jqt "existing mixed bypass narrowed to the role entry only" '[.bypass_actors[]|.actor_type]==["RepositoryRole"]' "$B"
 run -- --verify; check "mixed bypass: verify exit 2" "$RC" 2
 new_fixture; put "$P/rulesets/12" "$T_ADMIN"
-run -- --verify; check "role-only bypass is compliant: exit 0" "$RC" 0; has "MANUAL row asks to confirm kept role" 'P0-2 +MANUAL.*ids: 5.*F01-A02'
+run -- --verify; check "role bypass actor_id 5, no flag: not exit 0 (S3-SF2)" "$RC" 3; has "needs UI evidence row" 'P0-2 +UNSUPPORTED.*needs UI evidence: confirm only Repository admin'
+has "MANUAL row built from the EXISTING ruleset" 'P0-2 +MANUAL.*ids: 5.*F01-A02'
+new_fixture; put "$P/rulesets/12" "$(jq -c '.bypass_actors=[{"actor_id":4,"actor_type":"RepositoryRole","bypass_mode":"always"}]' <<<"$T_BASE")"
+run -- --verify; check "actor_id 4, no flag: exit 3" "$RC" 3
+run -- --verify --tag-admin-role-id 5; check "actor_id 4 with flag 5: exit 3" "$RC" 3
+new_fixture; put "$P/rulesets/12" "$T_ADMIN"
+run -- --verify --tag-admin-role-id 5; check "actor_id 5 with --tag-admin-role-id 5: exit 0" "$RC" 0; has "OK row" 'P0-2 +OK.*role id 5'
+put "$P/rulesets/12" "$(jq -c '.bypass_actors+=[{"actor_id":6,"actor_type":"RepositoryRole","bypass_mode":"always"}]' <<<"$T_ADMIN")"
+run -- --verify --tag-admin-role-id 5; check "one entry differs from the flag: exit 3" "$RC" 3
+new_fixture; run -- --verify; check "empty tag bypass list: exit 0" "$RC" 0
+run -- --verify --tag-admin-role-id 5x; check "non-digit role id: exit 64" "$RC" 64
+run -- --verify --tag-admin-role-id; check "missing role id: exit 64" "$RC" 64
+new_fixture; run -- --verify; has "absent/empty MANUAL row" 'P0-2 +MANUAL.*EMPTY'
+new_fixture; put "$P/rulesets" '[{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active"}]'
+run -- --verify; check "tag absent: verify exit 2" "$RC" 2; has "S3-N2 MANUAL row says absent" 'P0-2 +MANUAL.*absent'
 new_fixture; put "$P/rulesets/12" "$(jq -c '.bypass_actors=[{"actor_id":99,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$T_BASE")"
 run -- ; B="$(body_of PUT "$P/rulesets/12")"; jqt "only non-role bypass -> []" '.bypass_actors==[]' "$B"
 
@@ -330,6 +359,9 @@ if script -qec 'test -t 0' /dev/null </dev/null >/dev/null 2>&1; then
   pty_apply "gypsy5oul/Aegis"; check "pty: wrong login: exit 1" "$RC" 1; has "pty: names the required account" 'requires the account gypsy5oul'
   hasnt "pty: no APPLIED" 'APPLIED'; nowrite "pty: no write"
   new_fixture; pty_apply "not-the-name"; check "pty: wrong confirmation: exit 1" "$RC" 1; has "pty: nothing changed" 'nothing changed'; nowrite "pty: no write (confirmation)"
+  new_fixture; put "$P/rulesets/11" "$M_I"; put "$P/rulesets/12" "$(jq -c '.rules |= map(if .type=="update" then .parameters={"update_allows_fetch_and_merge":true} else . end)' <<<"$T_BASE")"
+  pty_apply "gypsy5oul/Aegis"; check "pty: tag refused, correct confirmation: exit 1" "$RC" 1; has "pty: refusal reported" 'would weaken'
+  hasnt "pty: no APPLIED" 'APPLIED'; nowrite "pty: no main PUT attempted (S3-N6)"
 else
   echo "  SKIP pty cases: script(1) cannot allocate a pseudo-terminal here (guard function cases above still ran)"
 fi

@@ -8,6 +8,11 @@
 #   bash docs/governance/apply-phase0.sh --apply     # apply missing settings, then re-run --verify
 #   bash docs/governance/apply-phase0.sh --verify    # read-only; exit 0 compliant,
 #                                                    #   2 non-compliant, 3 only UNSUPPORTED rows
+#   bash docs/governance/apply-phase0.sh --verify --tag-admin-role-id N
+#       N (digits only) is the numeric ID of the "Repository admin" role, as read by the
+#       administrator from the UI. Without it, any non-empty tag bypass list makes --verify
+#       exit 3 ("needs UI evidence: confirm only Repository admin"). With it, the P0-2 row is
+#       OK only if every bypass entry has actor_id N.
 #
 # Guarantees:
 #   - Checks the authenticated account, the repository's immutable ID, its name,
@@ -19,9 +24,11 @@
 #     and CI environments never hold an admin credential (RISK-06 A2/A5).
 #   - Idempotent. It reads current settings first and changes only what is missing.
 #   - Never weakens. A ruleset is rewritten only from its freshly read detail, with every
-#     existing parameter kept (required_reviewers included), and a no-weakening assertion
-#     (assert_no_weakening, called in the same branch as every ruleset PUT) aborts before it. It never deletes rulesets, branches, tags, classic branch
-#     protection, secrets or runners. Other rulesets are left untouched.
+#     existing parameter kept (required_reviewers included). Both desired rulesets are built
+#     and checked by assert_no_weakening BEFORE the first write, so a refusal can never leave
+#     the run half-applied.
+#   - It never deletes rulesets, branches, tags, classic branch protection, secrets or
+#     runners. Other rulesets are left untouched.
 #   - Never prints credentials. It does not call `gh auth token` or `gh auth status`,
 #     does not use `set -x`, and unsets GH_DEBUG and DEBUG so gh cannot log requests.
 #   - The tag ruleset is created with an EMPTY bypass list (strictest). An existing bypass
@@ -31,7 +38,8 @@
 #   - Does not push commits. P0-5 (CODEOWNERS commit) and P0-8 (direct-push refusal)
 #     are manual human steps, printed at the end.
 #
-# Requires: bash 4.2+, GitHub CLI (gh) authenticated as the repository administrator, jq.
+# Requires: bash 4.2+, GitHub CLI (gh) authenticated as the repository administrator,
+# and jq 1.6 or newer (checked at start-up).
 
 if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] ||
    { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 2 ]; }; then
@@ -65,6 +73,8 @@ UNSUPPORTED=0
 REPORT_PRINTED=0
 WRITE_RESULT=""
 PLAN_GATE=0   # 0 supported, 1 known-unsupported (private + free), 2 unknown
+PERM_RESULT=""
+TAG_ADMIN_ROLE_ID=""   # set by --tag-admin-role-id N (digits only)
 
 say() { printf '%s\n' "$*"; }
 row() { REPORT+=("$(printf '%-6s %-11s %s' "$1" "$2" "$3")"); }  # id, status, detail
@@ -206,7 +216,7 @@ build_desired_main() {
         bypass_actors: [],
         conditions: { ref_name: {
           include: ((((.conditions.ref_name.include) // []) + ["~DEFAULT_BRANCH"]) | unique),
-          exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
+          exclude: []
         }},
         rules: (
           ((.rules // []) | map(select(.type != "pull_request" and .type != "deletion" and .type != "non_fast_forward")))
@@ -231,7 +241,7 @@ build_desired_tag() {
       bypass_actors: [ (.bypass_actors // [])[] | select(.actor_type=="RepositoryRole") ],
       conditions: { ref_name: {
         include: ((((.conditions.ref_name.include) // []) + ["refs/tags/v*"]) | unique),
-        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
+        exclude: []
       }},
       rules: ( ((.rules // []) | map(select(.type as $t | ["creation","update","deletion","non_fast_forward"] | index($t) | not)))
                + [ {type:"creation"}, {type:"update"}, {type:"deletion"}, {type:"non_fast_forward"} ] )
@@ -242,7 +252,7 @@ main_compliant() {  # $1 = ruleset JSON
   jq -e '
     .enforcement=="active" and has("bypass_actors") and (.bypass_actors | length)==0
     and ((.conditions.ref_name.include // []) | (index("~DEFAULT_BRANCH") != null or index("refs/heads/main") != null))
-    and (((.conditions.ref_name.exclude // []) | map(select(.=="~DEFAULT_BRANCH" or .=="refs/heads/main" or .=="refs/tags/v*")) | length)==0)
+    and ((.conditions.ref_name.exclude // []) | length)==0
     and ((["deletion","non_fast_forward","pull_request"] - [.rules[].type]) | length)==0
     and ((.rules[] | select(.type=="pull_request") | .parameters
           | .dismiss_stale_reviews_on_push and .required_review_thread_resolution) // false)
@@ -253,10 +263,27 @@ tag_compliant() {
   jq -e '
     .enforcement=="active" and has("bypass_actors")
     and ((.conditions.ref_name.include // []) | index("refs/tags/v*") != null)
-    and (((.conditions.ref_name.exclude // []) | map(select(.=="~DEFAULT_BRANCH" or .=="refs/heads/main" or .=="refs/tags/v*")) | length)==0)
+    and ((.conditions.ref_name.exclude // []) | length)==0
     and ((["creation","update","deletion","non_fast_forward"] - [.rules[].type]) | length)==0
     and ([.bypass_actors[] | select(.actor_type!="RepositoryRole")] | length)==0
   ' <<<"$1" >/dev/null 2>&1
+}
+
+# P0-2 bypass evidence for a compliant tag ruleset: $1 = ruleset JSON, $2 = ruleset ID.
+# An empty list is OK. A non-empty list (RepositoryRole only) is OK only when the administrator
+# passed --tag-admin-role-id N and every entry has actor_id N; otherwise it needs UI evidence.
+tag_bypass_row() {
+  local n ids
+  n="$(jq -r '(.bypass_actors // []) | length' <<<"$1")"
+  ids="$(jq -r '[(.bypass_actors // [])[].actor_id] | map(tostring) | join(",")' <<<"$1")"
+  if [[ "$n" == "0" ]]; then
+    row P0-2 OK "ruleset ${TAG_RULESET} (id ${2}) active; bypass list is empty"
+  elif [[ -n "$TAG_ADMIN_ROLE_ID" ]] &&
+       jq -e --arg n "$TAG_ADMIN_ROLE_ID" '(.bypass_actors // []) | all((.actor_id|tostring)==$n and .actor_type=="RepositoryRole")' <<<"$1" >/dev/null 2>&1; then
+    row P0-2 OK "ruleset ${TAG_RULESET} (id ${2}) active; every bypass entry is role id ${TAG_ADMIN_ROLE_ID} (given by --tag-admin-role-id)"
+  else
+    row P0-2 UNSUPPORTED "ruleset ${TAG_RULESET} (id ${2}) bypass ids: ${ids}; needs UI evidence: confirm only Repository admin"; UNSUPPORTED=1
+  fi
 }
 
 # Refuse --apply for any account other than the owner.
@@ -292,17 +319,25 @@ readback_pinning() {
 if [[ "$SELF" != "$0" ]]; then return 0; fi
 
 # ---------------------------------------------------------------------------
-case "${1:-}" in
-  ""|--dry-run) MODE="dry-run" ;;
-  --apply)      MODE="apply" ;;
-  --verify)     MODE="verify" ;;
-  -h|--help)    awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$SELF"; exit 0 ;;
-  *) echo "unknown argument: $1 (use --dry-run, --apply or --verify)" >&2; exit 64 ;;
-esac
-[[ $# -le 1 ]] || { echo "too many arguments" >&2; exit 64; }
+MODE_SEEN=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run|--apply|--verify)
+      [[ $MODE_SEEN -eq 0 ]] || { echo "too many arguments" >&2; exit 64; }
+      MODE_SEEN=1; MODE="${1#--}"; shift ;;
+    --tag-admin-role-id)
+      [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || { echo "--tag-admin-role-id needs a numeric role ID (digits only)" >&2; exit 64; }
+      TAG_ADMIN_ROLE_ID="$2"; shift 2 ;;
+    -h|--help)    awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$SELF"; exit 0 ;;
+    *) echo "unknown argument: $1 (use --dry-run, --apply, --verify, --tag-admin-role-id N)" >&2; exit 64 ;;
+  esac
+done
 
 command -v gh >/dev/null || die "GitHub CLI (gh) is not installed"
 command -v jq >/dev/null || die "jq is not installed"
+JQ_VER="$(jq --version 2>/dev/null || true)"
+if [[ "$JQ_VER" =~ ^jq-([0-9]+)\.([0-9]+) ]] && { [[ ${BASH_REMATCH[1]} -gt 1 ]] || [[ ${BASH_REMATCH[2]} -ge 6 ]]; }; then :
+else die "jq 1.6 or newer is required (found: ${JQ_VER:-unknown})"; fi
 
 if [[ "$MODE" == "apply" ]]; then
   for v in CLAUDECODE CI GITHUB_ACTIONS; do
@@ -363,24 +398,35 @@ TAG_ID="$(jq -r --arg n "$TAG_RULESET" '[.[] | select(.name==$n and .target=="ta
 OTHER="$(jq -r --arg n "$MAIN_RULESET" --arg t "$TAG_RULESET" '[.[] | select(.name!=$n and .name!=$t) | "\(.name)(\(.target),\(.enforcement))"] | join(", ")' <<<"$RULESETS")"
 [[ -z "$OTHER" ]] || say "  other rulesets left untouched: ${OTHER}"
 
+# Read BOTH existing rulesets, build BOTH desired states and assert no-weakening on BOTH
+# before the first write: a refusal can never leave the run half-applied.
 EXISTING_MAIN='{}'
 if [[ -n "$MAIN_ID" ]]; then
   require_id "$MAIN_ID"
   EXISTING_MAIN="$(api_get "${R}/rulesets/${MAIN_ID}")" || die "ruleset ${MAIN_ID} exists but its detail cannot be read; not guessing"
   jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_MAIN" >/dev/null 2>&1 || die "ruleset ${MAIN_ID} detail is malformed"
 fi
-
+EXISTING_TAG='{}'
+if [[ -n "$TAG_ID" ]]; then
+  require_id "$TAG_ID"
+  EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || die "ruleset ${TAG_ID} exists but its detail cannot be read; not guessing"
+  jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_TAG" >/dev/null 2>&1 || die "ruleset ${TAG_ID} detail is malformed"
+fi
 # Desired: merge with the existing ruleset of the same name. Every existing parameter is kept.
 DESIRED_MAIN="$(build_desired_main "$EXISTING_MAIN")"
+DESIRED_TAG="$(build_desired_tag "$EXISTING_TAG")"
+if [[ "$MODE" != "verify" ]]; then
+  if [[ -n "$MAIN_ID" ]]; then assert_no_weakening "$EXISTING_MAIN" "$DESIRED_MAIN" || die "desired main ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"; fi
+  if [[ -n "$TAG_ID" ]]; then assert_no_weakening "$EXISTING_TAG" "$DESIRED_TAG" || die "desired tag ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"; fi
+fi
 
 if [[ -n "$MAIN_ID" ]] && main_compliant "$EXISTING_MAIN"; then
-  row P0-1 OK "ruleset ${MAIN_RULESET} (id ${MAIN_ID}) active, empty bypass, PR + no force push + no deletion"
+  row P0-1 OK "ruleset ${MAIN_RULESET} (id ${MAIN_ID}) active, empty bypass, empty exclude, PR + no force push + no deletion"
 elif [[ $PLAN_GATE -ne 0 ]]; then
   plan_gate_row P0-1 "rulesets"
 elif [[ "$MODE" == "verify" ]]; then
-  row P0-1 MISSING "ruleset ${MAIN_RULESET} absent or not compliant (bypass_actors readable, empty, no excluded main/default)"; NONCOMPLIANT=1
+  row P0-1 MISSING "ruleset ${MAIN_RULESET} absent or not compliant (bypass_actors readable and empty, exclude empty)"; NONCOMPLIANT=1
 elif [[ -n "$MAIN_ID" ]]; then
-  assert_no_weakening "$EXISTING_MAIN" "$DESIRED_MAIN" || die "desired main ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"
   do_write P0-1 PUT "${R}/rulesets/${MAIN_ID}" "$DESIRED_MAIN" "tighten ruleset ${MAIN_RULESET}"
 else
   do_write P0-1 POST "${R}/rulesets" "$DESIRED_MAIN" "create ruleset ${MAIN_RULESET}"
@@ -390,40 +436,43 @@ if [[ "$MODE" == "verify" && $PLAN_GATE -eq 0 ]]; then
   rc=0; EFFECTIVE="$(api_get "${R}/rules/branches/${DEFAULT_BRANCH}")" || rc=$?
   if [[ $rc -ne 0 ]]; then row P0-1 UNKNOWN "effective rules on ${DEFAULT_BRANCH} not readable"; NONCOMPLIANT=1
   else
+    # Each rule must come from OUR ruleset: rules supplied only by another ruleset do not count.
     for t in deletion non_fast_forward pull_request; do
-      if jq -e --arg t "$t" 'map(.type) | index($t) != null' <<<"$EFFECTIVE" >/dev/null 2>&1; then row P0-1 OK "effective rule on ${DEFAULT_BRANCH}: ${t}"
-      else row P0-1 MISSING "effective rule missing on ${DEFAULT_BRANCH}: ${t}"; NONCOMPLIANT=1; fi
+      if [[ -n "$MAIN_ID" ]] && jq -e --arg t "$t" --arg id "$MAIN_ID" 'any(.[]; .type==$t and ((.ruleset_id|tostring)==$id))' <<<"$EFFECTIVE" >/dev/null 2>&1; then
+        row P0-1 OK "effective rule on ${DEFAULT_BRANCH}: ${t} (from ruleset ${MAIN_ID})"
+      else row P0-1 MISSING "effective rule missing on ${DEFAULT_BRANCH} from ruleset ${MAIN_ID:-none}: ${t}"; NONCOMPLIANT=1; fi
     done
   fi
 fi
 
 # 4. Tag ruleset (P0-2) ----------------------------------------------------
 say "-- P0-2 tag ruleset"
-EXISTING_TAG='{}'
-if [[ -n "$TAG_ID" ]]; then
-  require_id "$TAG_ID"
-  EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || die "ruleset ${TAG_ID} exists but its detail cannot be read; not guessing"
-  jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_TAG" >/dev/null 2>&1 || die "ruleset ${TAG_ID} detail is malformed"
-fi
-DESIRED_TAG="$(build_desired_tag "$EXISTING_TAG")"
 if [[ -n "$TAG_ID" ]] && tag_compliant "$EXISTING_TAG"; then
-  row P0-2 OK "ruleset ${TAG_RULESET} (id ${TAG_ID}) active; bypass entries are RepositoryRole only"
+  tag_bypass_row "$EXISTING_TAG" "$TAG_ID"
 elif [[ $PLAN_GATE -ne 0 ]]; then
   plan_gate_row P0-2 "rulesets"
 elif [[ "$MODE" == "verify" ]]; then
-  row P0-2 MISSING "ruleset ${TAG_RULESET} absent or not compliant"; NONCOMPLIANT=1
+  row P0-2 MISSING "ruleset ${TAG_RULESET} absent or not compliant (exclude empty, bypass RepositoryRole only)"; NONCOMPLIANT=1
 elif [[ -n "$TAG_ID" ]]; then
-  assert_no_weakening "$EXISTING_TAG" "$DESIRED_TAG" || die "desired tag ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"
   do_write P0-2 PUT "${R}/rulesets/${TAG_ID}" "$DESIRED_TAG" "tighten ruleset ${TAG_RULESET}"
 else
   do_write P0-2 POST "${R}/rulesets" "$DESIRED_TAG" "create ruleset ${TAG_RULESET} with an empty bypass list"
 fi
 
-TAG_BYPASS_N="$(jq -r '.bypass_actors | length' <<<"$DESIRED_TAG")"
-if [[ "$TAG_BYPASS_N" == "0" ]]; then
-  row P0-2 MANUAL "tag bypass list is EMPTY (strictest). If release tagging needs it, add the 'Repository admin' role in Settings > Rules in the UI and record that in the F01-A02 evidence"
-else
-  row P0-2 MANUAL "tag bypass keeps ${TAG_BYPASS_N} RepositoryRole entr(y/ies), ids: $(jq -r '[.bypass_actors[].actor_id] | map(tostring) | join(",")' <<<"$DESIRED_TAG"); confirm in the UI that this is only 'Repository admin' and record it in the F01-A02 evidence"
+# MANUAL row: --verify reports the EXISTING ruleset; other modes report what the plan leaves.
+if [[ "$MODE" == "verify" ]]; then
+  if [[ -z "$TAG_ID" || $PLAN_GATE -ne 0 ]]; then
+    row P0-2 MANUAL "tag ruleset absent: there is no bypass list to confirm"
+    TAG_SRC=""
+  else TAG_SRC="$EXISTING_TAG"; fi
+else TAG_SRC="$DESIRED_TAG"; fi
+if [[ -n "${TAG_SRC:-}" ]]; then
+  TAG_BYPASS_N="$(jq -r '(.bypass_actors // []) | length' <<<"$TAG_SRC")"
+  if [[ "$TAG_BYPASS_N" == "0" ]]; then
+    row P0-2 MANUAL "tag bypass list is EMPTY (strictest). If release tagging needs it, add the 'Repository admin' role in Settings > Rules in the UI and record that in the F01-A02 evidence"
+  else
+    row P0-2 MANUAL "tag bypass has ${TAG_BYPASS_N} RepositoryRole entr(y/ies), ids: $(jq -r '[(.bypass_actors // [])[].actor_id] | map(tostring) | join(",")' <<<"$TAG_SRC"); confirm in the UI that this is only 'Repository admin' and record it in the F01-A02 evidence"
+  fi
 fi
 
 # 5. Code security (P0-3): enable only -------------------------------------
@@ -497,11 +546,12 @@ else
     if [[ $need_put -eq 1 && $put_ok -eq 1 && "$MODE" != "verify" ]]; then
       body="$(jq -nc --arg a "$target" --argjson p "$withpin" '{enabled: true, allowed_actions: $a} + (if $p == 1 then {sha_pinning_required: true} else {} end)')"
       do_write P0-4 PUT "${R}/actions/permissions" "$body" "actions policy: allowed_actions=${target}, sha pinning kept/required"
+      PERM_RESULT="$WRITE_RESULT"   # the read-back depends on THIS write, not on the selected-actions write
       if [[ "$allowed" == "all" && ( "$WRITE_RESULT" == "OK" || "$WRITE_RESULT" == "DRY" ) ]]; then
         do_write P0-4 PUT "${R}/actions/permissions/selected-actions" \
           "$(jq -nc '{github_owned_allowed: true, verified_allowed: false, patterns_allowed: []}')" "selected list: GitHub-owned only"
       fi
-      if [[ "$MODE" == "apply" && "$WRITE_RESULT" == "OK" && $withpin -eq 1 ]]; then
+      if [[ "$MODE" == "apply" && "$PERM_RESULT" == "OK" && $withpin -eq 1 ]]; then
         readback_pinning
       fi
     fi
@@ -580,7 +630,7 @@ case "$MODE" in
   apply)
     say ""
     say "-- complete re-check in --verify mode on fresh reads"
-    vrc=0; "$BASH" "$SELF" --verify || vrc=$?
+    vrc=0; "$BASH" "$SELF" --verify ${TAG_ADMIN_ROLE_ID:+--tag-admin-role-id "$TAG_ADMIN_ROLE_ID"} || vrc=$?
     exit "$vrc" ;;
   verify)
     if [[ $NONCOMPLIANT -ne 0 ]]; then exit 2; fi
