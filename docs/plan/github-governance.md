@@ -55,9 +55,10 @@ One person currently holds the author-side and reviewer-side roles. GitHub never
 
 **Status.** D-A was decided by the owner on 2026-12-07. The settings are **not claimed as applied** until the administrator has verified them and recorded the verification (P0-8, F01-A02 evidence).
 
-**Consequence for Phase 2 (open owner decision).** GATE (b) and (d) expect a merge to be blocked until a code owner approves. That cannot happen while code-owner approval is off. A02 cannot close until Phase 2 is recorded (§4), so the owner must choose one of these:
-- (i) record GATE (b) and (d) as **deferred** to the expiry of this exception, close A02 on (a), (c) and (e), and re-run (b) and (d) when a second code owner exists; or
-- (ii) keep A02 open until then.
+**Phase 2 during this exception (owner decision, 2026-12-07).**
+- GATE (b) and (d) expect a code-owner block, so they are **deferred** while code-owner approval is off. They are recorded as **DEFERRED, never PASS**.
+- GATE (a), (c) and (e) remain **mandatory** for closing A02.
+- (b) and (d) are activated and run when an independent reviewer is onboarded, and in any case **before production deployment**.
 
 **Self-review exception** (docs/security.md: accountable human, scope, expiry, mitigation):
 - **Accountable human:** the Product Owner, as repository administrator.
@@ -87,7 +88,7 @@ GATE (F01.md §8.1) is run with disposable PRs that are closed without merging:
 | (d) | Edits `.github/workflows/ci.yml` | Code-owner review required |
 | (e) | Renames or deletes a required job | Merge blocked, because a required check never reports |
 
-**A02 is not closed** until Phase 2 is recorded in `docs/evidence/F01-A02.md` (RISK-05b).
+**A02 is not closed** until Phase 2 is recorded in `docs/evidence/F01-A02.md` (RISK-05b). While §2a applies, (b) and (d) are recorded as DEFERRED, never PASS (§2a).
 
 ## 5. What agents may and may not do
 
