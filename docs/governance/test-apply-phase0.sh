@@ -3,6 +3,8 @@
 # canned JSON from a temp fixture directory and REFUSES every write (-X, --input, -f, -F).
 # Usage: bash docs/governance/test-apply-phase0.sh
 set -uo pipefail
+# A sourced function-level test must never reach a real gh or a real credential.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GH_DEBUG DEBUG GH_REPO
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/apply-phase0.sh"
@@ -29,15 +31,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 echo "GET $path" >>"$FIX/calls.log"
+# A real gh would log requests (and could expose the token) under these variables.
+if [[ -n "${GH_DEBUG:-}${DEBUG:-}" ]]; then echo "DEBUG-LEAK token=${GH_TOKEN:-}" >&2; echo "DEBUG-ENV-SEEN" >>"$FIX/calls.log"; fi
 key="${path%%\?*}"; key="${key//\//__}"
+re='[?&]page=([0-9]+)'
+if [[ "$path" =~ $re && "${BASH_REMATCH[1]}" -gt 1 ]]; then
+  pf="$FIX/$key.p${BASH_REMATCH[1]}.json"
+  if [[ -f "$pf" ]]; then cat "$pf"; else echo '[]'; fi
+  exit 0
+fi
 if [[ -f "$FIX/$key.err" ]]; then cat "$FIX/$key.err" >&2; exit 1; fi
 if [[ -f "$FIX/$key.json" ]]; then cat "$FIX/$key.json"; exit 0; fi
 echo "gh: Not Found (HTTP 404)" >&2; exit 1
 STUB_EOF
 chmod +x "$STUB/gh"
+export PATH="$STUB:$PATH"
 
 put() { printf '%s' "$2" >"$FIX/${1//\//__}.json"; }   # put PATH JSON
 fail_with() { printf '%s\n' "$2" >"$FIX/${1//\//__}.err"; }
+
+T_BASE='{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active","bypass_actors":[],
+    "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
+    "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}]}'
+M_BASE='{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[],
+    "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
+    "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
+      {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,
+        "require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":true}}]}'
 
 new_fixture() {
   FIX="$(mktemp -d -p "$W")"; : >"$FIX/calls.log"
@@ -48,15 +68,8 @@ new_fixture() {
     "security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}'
   put "$P/rulesets" '[{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active"},
                       {"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active"}]'
-  put "$P/rulesets/11" '{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[],
-    "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
-    "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
-      {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,
-        "require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":true}}]}'
-  put "$P/rulesets/12" '{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active",
-    "bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],
-    "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
-    "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}]}'
+  put "$P/rulesets/11" "$M_BASE"
+  put "$P/rulesets/12" "$T_BASE"
   put "$P/rules/branches/main" '[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"pull_request"}]'
   put "$P/vulnerability-alerts" ''
   put "$P/private-vulnerability-reporting" '{"enabled":true}'
@@ -74,7 +87,7 @@ new_fixture() {
 run() {
   local envs=(); while [[ "$1" != "--" ]]; do envs+=("$1"); shift; done; shift
   OUT="$W/out"; ERR="$W/err"
-  env -i PATH="$STUB:/usr/bin:/bin" HOME="$W" FIX="$FIX" "${envs[@]}" bash "$SCRIPT" "$@" >"$OUT" 2>"$ERR" </dev/null
+  env -i PATH="$STUB:/usr/bin:/bin" HOME="$W" FIX="$FIX" "${envs[@]}" "$BASH" "$SCRIPT" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
 }
 
@@ -95,13 +108,14 @@ run -- ; check "tag detail 500: exit 1" "$RC" 1; hasnt "no WOULD" 'WOULD'
 
 echo "(b) existing main ruleset with required_reviewers, count 2, code owner, status checks, Integration bypass"
 new_fixture
-put "$P/rulesets/11" '{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active",
+M_B='{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active",
   "bypass_actors":[{"actor_id":99,"actor_type":"Integration","bypass_mode":"always"}],
   "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH","refs/heads/release/*"],"exclude":[]}},
   "rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"}],"strict_required_status_checks_policy":true}},
     {"type":"pull_request","parameters":{"required_approving_review_count":2,"dismiss_stale_reviews_on_push":false,
       "require_code_owner_review":true,"require_last_push_approval":true,"required_review_thread_resolution":false,
       "required_reviewers":[{"reviewer":{"id":7,"type":"Team"},"file_patterns":["*"],"minimum_approvals":1}]}}]}'
+put "$P/rulesets/11" "$M_B"
 run -- ; check "exit 0 (dry run)" "$RC" 0
 B="$(body_of PUT "$P/rulesets/11")"
 jqt "PUT present" '.name=="aegis-main-phase0"' "$B"
@@ -116,9 +130,10 @@ nowrite "no write call"
 
 echo "(c) tag ruleset exists, bypass_actors missing from response"
 new_fixture
-put "$P/rulesets/12" '{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active",
+T_C='{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active",
   "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
   "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}]}'
+put "$P/rulesets/12" "$T_C"
 run -- ; check "exit 0" "$RC" 0
 B="$(body_of PUT "$P/rulesets/12")"
 jqt "PUT bypass is []" '.bypass_actors==[]' "$B"
@@ -132,18 +147,20 @@ run -- ; check "403 on public repo: exit 1" "$RC" 1
 
 echo "(e) exclude contains ~DEFAULT_BRANCH"
 new_fixture
-put "$P/rulesets/11" '{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[],
+M_E='{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[],
   "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":["~DEFAULT_BRANCH","refs/heads/main","refs/heads/wip/*"]}},
   "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
    {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,
     "require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":true}}]}'
+put "$P/rulesets/11" "$M_E"
 run -- --verify; check "verify: exit 2" "$RC" 2; has "MISSING row" 'P0-1 +MISSING'
 run -- ; B="$(body_of PUT "$P/rulesets/11")"
 jqt "desired exclude drops ~DEFAULT_BRANCH and refs/heads/main, keeps others" '.conditions.ref_name.exclude==["refs/heads/wip/*"]' "$B"
 new_fixture
-put "$P/rulesets/12" '{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active","bypass_actors":[],
+T_E='{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active","bypass_actors":[],
   "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":["refs/tags/v*"]}},
   "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}]}'
+put "$P/rulesets/12" "$T_E"
 run -- --verify; check "tag exclude refs/tags/v*: verify exit 2" "$RC" 2
 
 echo "(f) selected-actions list has patterns_allowed [\"*\"]"
@@ -172,8 +189,9 @@ check "no GET before refusal" "$(wc -l <"$FIX/calls.log" | tr -d ' ')" 0
 echo "(i) dry run never applies and the stub sees no -X call"
 new_fixture; fail_with "$P/vulnerability-alerts" "gh: Not Found (HTTP 404)"
 put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"all","sha_pinning_required":false}'
-put "$P/rulesets/11" '{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[{"actor_id":1,"actor_type":"Integration","bypass_mode":"always"}],
+M_I='{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active","bypass_actors":[{"actor_id":1,"actor_type":"Integration","bypass_mode":"always"}],
   "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"rules":[{"type":"deletion"}]}'
+put "$P/rulesets/11" "$M_I"
 run --
 check "exit 0" "$RC" 0; has "WOULD lines exist" 'WOULD (PUT|PATCH|POST)'; hasnt "no APPLIED" 'APPLIED'; nowrite "no -X call"
 B="$(body_of PUT "$P/actions/permissions")"
@@ -205,6 +223,166 @@ check "true->false refused" "$(aw "$E" "${E/\"require_code_owner_review\":true/\
 check "rule dropped refused" "$(aw "$E" '{"bypass_actors":[],"conditions":{"ref_name":{"include":["a"]}},"rules":[{"type":"pull_request","parameters":{"required_approving_review_count":2,"require_code_owner_review":true}}]}')" refused
 check "include dropped refused" "$(aw "$E" '{"bypass_actors":[],"conditions":{"ref_name":{"include":["b"]}},"rules":[{"type":"deletion"},{"type":"pull_request","parameters":{"required_approving_review_count":2,"require_code_owner_review":true}}]}')" refused
 check "new bypass refused" "$(aw "$E" "${E/\"bypass_actors\":[]/\"bypass_actors\":[{\"actor_id\":1,\"actor_type\":\"Integration\"}]}")" refused
+
+# Function-level helpers: the script is sourced in a subshell; gh and jq are never shadowed
+# before the source (the script unsets any inherited function), and PATH resolves to the stub.
+src()  { ( source "$SCRIPT"; "$@" ); }
+why()  { ( source "$SCRIPT"; rc=0; assert_no_weakening "$1" "$2" || rc=$?; echo "$rc:$WEAKEN_WHY" ); }
+no_weaken() { src assert_no_weakening "$1" "$2" && echo ok || echo refused; }
+
+echo "(l) S-SF1: one case per no-weakening clause (exact clause name must be reported)"
+EP='{"enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["a"],"exclude":["x"]}},
+ "rules":[{"type":"deletion"},{"type":"update","parameters":{"update_allows_fetch_and_merge":true}},
+  {"type":"pull_request","parameters":{"required_approving_review_count":2,"require_code_owner_review":false,
+   "require_last_push_approval":false,"allowed_merge_methods":["merge","squash"],"custom":"x",
+   "required_reviewers":[{"reviewer":{"id":7,"type":"Team"},"minimum_approvals":1},{"reviewer":{"id":8,"type":"Team"},"minimum_approvals":1}]}}]}'
+mut() { jq -c "$1" <<<"$EP"; }
+check "baseline identical: ok" "$(why "$EP" "$EP")" "0:"
+check "(i) PR parameter key removed" "$(why "$EP" "$(mut 'del(.rules[2].parameters.require_last_push_approval)')")" "1:pr_keys_reduced"
+check "(ii) one required_reviewers entry dropped" "$(why "$EP" "$(mut '.rules[2].parameters.required_reviewers |= .[:1]')")" "1:required_reviewers"
+check "(ii) all required_reviewers emptied" "$(why "$EP" "$(mut '.rules[2].parameters.required_reviewers=[]')")" "1:required_reviewers"
+check "(ii) an extra reviewer is allowed" "$(why "$EP" "$(mut '.rules[2].parameters.required_reviewers += [{"reviewer":{"id":9,"type":"Team"},"minimum_approvals":1}]')")" "0:"
+check "(iii) merge method added" "$(why "$EP" "$(mut '.rules[2].parameters.allowed_merge_methods += ["rebase"]')")" "1:merge_methods_widened"
+check "(iii) merge methods narrowed is allowed" "$(why "$EP" "$(mut '.rules[2].parameters.allowed_merge_methods=["merge"]')")" "0:"
+check "(iv) new exclude pattern" "$(why "$EP" "$(mut '.conditions.ref_name.exclude += ["y"]')")" "1:exclude_added"
+check "(iv) fewer excludes is allowed" "$(why "$EP" "$(mut '.conditions.ref_name.exclude=[]')")" "0:"
+check "(v) enforcement evaluate" "$(why "$EP" "$(mut '.enforcement="evaluate"')")" "1:enforcement_downgraded"
+check "(v) enforcement disabled" "$(why "$EP" "$(mut '.enforcement="disabled"')")" "1:enforcement_downgraded"
+check "(v) disabled -> active is allowed" "$(why "$(mut '.enforcement="disabled"')" "$EP")" "0:"
+check "(vi) managed non-PR rule parameter changed" "$(why "$EP" "$(mut '.rules[1].parameters.update_allows_fetch_and_merge=false')")" "1:managed_params_changed"
+check "(vi) managed non-PR rule parameters dropped" "$(why "$EP" "$(mut 'del(.rules[1].parameters)')")" "1:managed_params_changed"
+check "(vi) PR non-tightenable parameter changed" "$(why "$EP" "$(mut '.rules[2].parameters.custom="y"')")" "1:managed_params_changed"
+check "unparseable input is refused" "$(why 'not json' "$EP")" "1:unreadable_input"
+
+echo "(m) S-SF2: builder + assertion together across the fixtures; static PUT guard"
+for nm in M_BASE M_B M_E M_I; do
+  d="$(src build_desired_main "${!nm}")"
+  check "main builder + assertion: $nm" "$(no_weaken "${!nm}" "$d")" ok
+  jqt "main builder: $nm desired is active with empty bypass" '.enforcement=="active" and .bypass_actors==[]' "$d"
+done
+d="$(src build_desired_main '{}')"; jqt "main builder: empty existing creates PR+deletion+no-force-push" '[.rules[].type]|sort==["deletion","non_fast_forward","pull_request"]' "$d"
+T_ADMIN="$(jq -c '.bypass_actors=[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]' <<<"$T_BASE")"
+T_MIXED="$(jq -c '.bypass_actors=[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"},{"actor_id":99,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$T_BASE")"
+for nm in T_BASE T_ADMIN T_MIXED T_C T_E; do
+  d="$(src build_desired_tag "${!nm}")"
+  check "tag builder + assertion: $nm" "$(no_weaken "${!nm}" "$d")" ok
+done
+jqt "tag builder: empty existing -> EMPTY bypass" '.bypass_actors==[]' "$(src build_desired_tag '{}')"
+jqt "tag builder: existing empty stays empty" '.bypass_actors==[]' "$(src build_desired_tag "$T_BASE")"
+jqt "tag builder: Repository role kept, Integration dropped" '[.bypass_actors[]|.actor_type]==["RepositoryRole"]' "$(src build_desired_tag "$T_MIXED")"
+jqt "tag builder: bypass absent -> []" '.bypass_actors==[]' "$(src build_desired_tag "$T_C")"
+jqt "tag builder: tag exclude of refs/tags/v* removed" '.conditions.ref_name.exclude==[]' "$(src build_desired_tag "$T_E")"
+check "no hard-coded admin role id remains" "$(grep -c 'ADMIN_ROLE_ID' "$SCRIPT")" 0
+# Static guard: every `do_write ... PUT .../rulesets/...` line is immediately preceded by an
+# assert_no_weakening call that dies on refusal, in the same if/elif branch.
+prev=""; nput=0; nbad=0
+while IFS= read -r line; do
+  if [[ "$line" =~ ^[[:space:]]*# ]]; then continue; fi
+  if [[ "$line" == *do_write*" PUT "*rulesets/* ]]; then
+    nput=$((nput+1)); if [[ "$prev" != *assert_no_weakening*"|| die"* ]]; then nbad=$((nbad+1)); echo "    unguarded: $line"; fi
+  fi
+  if [[ -n "${line//[[:space:]]/}" ]]; then prev="$line"; fi
+done <"$SCRIPT"
+check "ruleset PUT call sites found (not vacuous)" "$nput" 2
+check "every ruleset PUT is guarded by assert_no_weakening" "$nbad" 0
+check "no direct api_write to rulesets" "$(grep -cE 'api_write .*rulesets' "$SCRIPT")" 0
+check "no DELETE writes anywhere" "$(grep -cE '(do_write|api_write) .* DELETE ' "$SCRIPT")" 0
+check "gh -X only inside api_write" "$(grep -c 'gh api -X' "$SCRIPT")" 2
+
+echo "(n) S-SF3: tag ruleset bypass handling"
+new_fixture; put "$P/rulesets" '[{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active"}]'
+run -- ; check "tag absent: dry-run exit 0" "$RC" 0
+B="$(body_of POST "$P/rulesets")"
+jqt "POST creates the tag ruleset with EMPTY bypass" '.target=="tag" and .bypass_actors==[]' "$B"
+hasnt "no role id in any WOULD body" '"actor_id"'
+has "MANUAL P0-2 row names Repository admin and F01-A02" 'P0-2 +MANUAL.*EMPTY.*Repository admin.*F01-A02'
+new_fixture; put "$P/rulesets/12" "$T_MIXED"
+run -- ; B="$(body_of PUT "$P/rulesets/12")"
+jqt "existing mixed bypass narrowed to the role entry only" '[.bypass_actors[]|.actor_type]==["RepositoryRole"]' "$B"
+run -- --verify; check "mixed bypass: verify exit 2" "$RC" 2
+new_fixture; put "$P/rulesets/12" "$T_ADMIN"
+run -- --verify; check "role-only bypass is compliant: exit 0" "$RC" 0; has "MANUAL row asks to confirm kept role" 'P0-2 +MANUAL.*ids: 5.*F01-A02'
+new_fixture; put "$P/rulesets/12" "$(jq -c '.bypass_actors=[{"actor_id":99,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$T_BASE")"
+run -- ; B="$(body_of PUT "$P/rulesets/12")"; jqt "only non-role bypass -> []" '.bypass_actors==[]' "$B"
+
+echo "(o) S-SF5: identity mismatches abort with no writes"
+for spec in 'id|.id=1' 'name|.full_name="other/Aegis"' 'branch|.default_branch="trunk"'; do
+  nm="${spec%%|*}"; f="${spec#*|}"
+  for mode in "" --verify; do
+    new_fixture; put "$P" "$(jq -c "$f" "$FIX/${P//\//__}.json")"
+    run -- $mode; check "repo $nm mismatch ${mode:-dry-run}: exit 1" "$RC" 1; has "ABORT message ($nm)" 'ABORT: (repository|default branch)'
+    hasnt "no WOULD/APPLIED ($nm)" 'WOULD|APPLIED'; nowrite "no write ($nm)"
+    check "only user+repo read before abort ($nm)" "$(grep -c '^GET' "$FIX/calls.log")" 2
+  done
+done
+
+echo "(p) S-SF5: wrong login under --apply"
+check "guard function refuses a foreign login" "$( ( source "$SCRIPT"; require_owner_login someone-else ) >/dev/null 2>&1; echo $? )" 1
+check "guard function accepts the owner" "$( ( source "$SCRIPT"; require_owner_login gypsy5oul ) >/dev/null 2>&1; echo $? )" 0
+if script -qec 'test -t 0' /dev/null </dev/null >/dev/null 2>&1; then
+  pty_apply() {   # $1 = text typed on the pseudo-terminal
+    OUT="$W/out"; ERR="$W/err"; : >"$ERR"
+    local cmd; cmd="$(printf '%q %q --apply' "$BASH" "$SCRIPT")"
+    env -i PATH="$STUB:/usr/bin:/bin" HOME="$W" FIX="$FIX" script -qec "$cmd" /dev/null <<<"$1" >"$OUT" 2>&1
+    RC=$?
+  }
+  new_fixture; put user '{"login":"someone-else","plan":{"name":"free"}}'
+  pty_apply "gypsy5oul/Aegis"; check "pty: wrong login: exit 1" "$RC" 1; has "pty: names the required account" 'requires the account gypsy5oul'
+  hasnt "pty: no APPLIED" 'APPLIED'; nowrite "pty: no write"
+  new_fixture; pty_apply "not-the-name"; check "pty: wrong confirmation: exit 1" "$RC" 1; has "pty: nothing changed" 'nothing changed'; nowrite "pty: no write (confirmation)"
+else
+  echo "  SKIP pty cases: script(1) cannot allocate a pseudo-terminal here (guard function cases above still ran)"
+fi
+
+echo "(q) S-SF5: token canary"
+CAN="SYNTHETIC_CANARY_123"
+new_fixture
+run GH_TOKEN="$CAN" GH_DEBUG=api DEBUG=1 -- ; check "canary dry-run: exit 0" "$RC" 0
+check "canary absent from stdout and stderr (dry-run)" "$(cat "$OUT" "$ERR" | grep -c "$CAN")" 0
+check "gh never saw GH_DEBUG/DEBUG" "$(grep -c DEBUG-ENV-SEEN "$FIX/calls.log")" 0
+run GH_TOKEN="$CAN" GH_DEBUG=api DEBUG=1 -- --verify; check "canary absent (verify)" "$(cat "$OUT" "$ERR" | grep -c "$CAN")" 0
+fail_with "$P/rulesets/11" "gh: Server Error (HTTP 500)"
+run GH_TOKEN="$CAN" GH_DEBUG=api DEBUG=1 -- ; check "canary absent (abort path)" "$(cat "$OUT" "$ERR" | grep -c "$CAN")" 0
+check "control: the stub WOULD leak under GH_DEBUG" "$(GH_TOKEN="$CAN" GH_DEBUG=api FIX="$FIX" "$STUB/gh" api user 2>&1 >/dev/null | grep -c "$CAN")" 1
+echo "(q2) inherited shell functions are discarded"
+new_fixture; rm -f "$W/evil.log"
+run 'BASH_FUNC_gh%%=() { echo evil >>"$W/evil.log"; }' 'BASH_FUNC_jq%%=() { echo evil >>"$W/evil.log"; }' W="$W" -- ; check "exported gh/jq functions ignored: exit 0" "$RC" 0
+check "evil function never ran" "$([[ -e "$W/evil.log" ]] && echo ran || echo clean)" clean
+
+echo "(r) S-SF5: verify with every section non-compliant never writes"
+new_fixture
+put "$P/rulesets" '[]'
+put "$P" "$(jq -c '.allow_auto_merge=true | .security_and_analysis={"secret_scanning":{"status":"disabled"},"secret_scanning_push_protection":{"status":"disabled"}}' "$FIX/${P//\//__}.json")"
+fail_with "$P/vulnerability-alerts" "gh: Not Found (HTTP 404)"
+put "$P/private-vulnerability-reporting" '{"enabled":false}'
+put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"all","sha_pinning_required":false}'
+put "$P/actions/permissions/workflow" '{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}'
+put "$P/actions/permissions/fork-pr-contributor-approval" '{"approval_policy":"first_time_contributors"}'
+put "$P/rules/branches/main" '[]'
+fail_with "$P/contents/.github/CODEOWNERS" "gh: Not Found (HTTP 404)"
+run -- --verify; check "all non-compliant: exit 2" "$RC" 2
+hasnt "no WOULD" 'WOULD'; hasnt "no APPLIED" 'APPLIED'; nowrite "no write attempt"
+check "no -X in the stub log" "$(grep -c -- '-X' "$FIX/calls.log")" 0
+check "many MISSING rows reported" "$([[ "$(grep -c 'MISSING' "$OUT")" -ge 8 ]] && echo yes || echo no)" yes
+
+echo "(s) exit 3 wording, pagination, pinning read-back endpoint"
+new_fixture; put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"selected"}'
+run -- --verify; check "exit 3" "$RC" 3; has "says exit 3 is not a PASS" 'Exit 3 is NOT a PASS'; has "asks for UI evidence" 'UI evidence'
+new_fixture
+jq -nc '[range(0;100)|{id:(1000+.),name:("other-\(.)"),target:"branch",enforcement:"active"}]' >"$FIX/${P//\//__}__rulesets.json"
+put "$P/rulesets" "$(cat "$FIX/${P//\//__}__rulesets.json")"
+printf '%s' '[{"id":11,"name":"aegis-main-phase0","target":"branch","enforcement":"active"},{"id":12,"name":"aegis-tags-v-phase0","target":"tag","enforcement":"active"}]' >"$FIX/${P//\//__}__rulesets.p2.json"
+run -- ; check "paged list: exit 0" "$RC" 0
+has "main ruleset on page 2 found" 'P0-1 +OK.*id 11'; has "tag ruleset on page 2 found" 'P0-2 +OK.*id 12'
+hasnt "no duplicate create" 'WOULD POST /repos/gypsy5oul/Aegis/rulesets'
+check "page 2 was requested" "$(grep -c 'page=2' "$FIX/calls.log")" 1
+check "page 3 was not requested (page 2 short)" "$(grep -c 'page=3' "$FIX/calls.log")" 0
+: >"$W/rb.log"
+r="$( ( source "$SCRIPT"; gh() { printf '%s\n' "${@: -1}" >>"$W/rb.log"; echo '{"sha_pinning_required":true}'; }; readback_pinning; printf '%s\n' "${REPORT[0]}" ) )"
+check "read-back reads the permissions endpoint" "$(cat "$W/rb.log")" "$P/actions/permissions"
+if grep -q 'OK .*read-back' <<<"$r"; then ok "read-back OK row when pinned"; else bad "read-back row: $r"; fi
+r="$( ( source "$SCRIPT"; gh() { echo '{"sha_pinning_required":false}'; }; readback_pinning; echo "NC=$NONCOMPLIANT" ) )"
+if grep -q 'FAILED' <<<"$r" && grep -q 'NC=1' <<<"$r"; then ok "read-back FAILED row when not pinned"; else bad "read-back unpinned: $r"; fi
 
 echo
 echo "passed=$PASS failed=$FAIL"

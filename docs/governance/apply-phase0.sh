@@ -12,22 +12,36 @@
 # Guarantees:
 #   - Checks the authenticated account, the repository's immutable ID, its name,
 #     the default branch and admin permission before reading anything else.
-#   - --apply refuses to run unless: stdin is a terminal, CLAUDECODE/CI/GITHUB_ACTIONS
+#   - --apply also refuses unless: stdin is a terminal, CLAUDECODE/CI/GITHUB_ACTIONS
 #     are unset, the account is gypsy5oul, and the operator types gypsy5oul/Aegis.
+#     These checks only PREVENT ACCIDENTS. They are not a security boundary: an agent
+#     that holds an admin credential could bypass them. The real control is that agent
+#     and CI environments never hold an admin credential (RISK-06 A2/A5).
 #   - Idempotent. It reads current settings first and changes only what is missing.
 #   - Never weakens. A ruleset is rewritten only from its freshly read detail, with every
 #     existing parameter kept (required_reviewers included), and a no-weakening assertion
-#     aborts before any PUT. It never deletes rulesets, branches, tags, classic branch
+#     (assert_no_weakening, called in the same branch as every ruleset PUT) aborts before it. It never deletes rulesets, branches, tags, classic branch
 #     protection, secrets or runners. Other rulesets are left untouched.
 #   - Never prints credentials. It does not call `gh auth token` or `gh auth status`,
-#     and it does not use `set -x`.
+#     does not use `set -x`, and unsets GH_DEBUG and DEBUG so gh cannot log requests.
+#   - The tag ruleset is created with an EMPTY bypass list (strictest). An existing bypass
+#     list is only ever narrowed (RepositoryRole entries kept, all other kinds dropped).
+#     If release tagging needs the "Repository admin" role, add it in the UI (MANUAL P0-2).
+#   - Exit 3 from --verify is NOT a PASS: each UNSUPPORTED row needs UI evidence.
 #   - Does not push commits. P0-5 (CODEOWNERS commit) and P0-8 (direct-push refusal)
 #     are manual human steps, printed at the end.
 #
-# Requires: bash 4+, GitHub CLI (gh) authenticated as the repository administrator, jq.
+# Requires: bash 4.2+, GitHub CLI (gh) authenticated as the repository administrator, jq.
 
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] ||
+   { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 2 ]; }; then
+  echo "ABORT: bash 4.2 or newer is required" >&2; exit 1
+fi
 set -Eeuo pipefail
 umask 077
+# Never inherit shadowing functions or request logging that could echo credentials.
+unset -f gh jq 2>/dev/null || true
+unset GH_DEBUG DEBUG || true
 
 readonly OWNER="gypsy5oul"
 readonly REPO="Aegis"
@@ -37,7 +51,6 @@ readonly DEFAULT_BRANCH="main"
 readonly MAIN_RULESET="aegis-main-phase0"
 readonly TAG_RULESET="aegis-tags-v-phase0"
 readonly API_VERSION="2022-11-28"
-readonly ADMIN_ROLE_ID=5        # GitHub's built-in "Repository admin" role for bypass lists
 export GH_HOST="github.com"     # never follow GH_HOST or a GH_REPO from the environment
 unset GH_REPO || true
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
@@ -142,19 +155,87 @@ plan_gate_row() {  # $1 id, $2 what
 
 require_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "unexpected ruleset ID format"; }
 
-# No-weakening assertion: existing JSON $1, desired JSON $2.
+# No-weakening assertion: existing JSON $1, desired JSON $2. Returns 0 if nothing is weakened.
+# On refusal, WEAKEN_WHY holds the comma-separated names of the violated clauses.
+WEAKEN_WHY=""
 assert_no_weakening() {
-  jq -en --argjson e "$1" --argjson d "$2" '
+  local out
+  WEAKEN_WHY=""
+  out="$(jq -nc --argjson e "$1" --argjson d "$2" '
     def types: [(.rules // [])[] | .type];
     def prp: ([(.rules // [])[] | select(.type=="pull_request") | .parameters] | .[0]) // {};
+    def rule($t): ([(.rules // [])[] | select(.type==$t)] | .[0]) // {};
     def managed: ["pull_request","deletion","non_fast_forward","creation","update"];
-    ((($e|types) - ($d|types)) | length) == 0
-    and ((($d|prp|.required_approving_review_count // 0)) >= (($e|prp|.required_approving_review_count // 0)))
-    and ([($e|prp) | to_entries[] | select(.value==true) | .key] | map(. as $k | (($d|prp)[$k] == true)) | all)
-    and ((($d.bypass_actors // []) - ($e.bypass_actors // [])) | length) == 0
-    and ((($e.conditions.ref_name.include // []) - ($d.conditions.ref_name.include // [])) | length) == 0
-    and (([(($e.rules // [])[] | select(.type as $t | managed | index($t) | not))] - ($d.rules // [])) | length) == 0
-  ' >/dev/null 2>&1
+    [
+      (if ((($e|types) - ($d|types)) | length) == 0 then empty else "rules_dropped" end),
+      (if (($d|prp|.required_approving_review_count // 0) >= ($e|prp|.required_approving_review_count // 0)) then empty else "review_count" end),
+      (if ([($e|prp) | to_entries[] | select(.value==true) | .key] | map(. as $k | (($d|prp)[$k] == true)) | all) then empty else "bool_true_to_false" end),
+      (if ((($e|prp|keys) - ($d|prp|keys)) | length) == 0 then empty else "pr_keys_reduced" end),
+      (if ((($e|prp|.required_reviewers // []) - ($d|prp|.required_reviewers // [])) | length) == 0 then empty else "required_reviewers" end),
+      (if (($e|prp|has("allowed_merge_methods")) | not)
+          or ((($d|prp|.allowed_merge_methods // []) - ($e|prp|.allowed_merge_methods // [])) | length) == 0
+       then empty else "merge_methods_widened" end),
+      (if ((($d.bypass_actors // []) - ($e.bypass_actors // [])) | length) == 0 then empty else "bypass_widened" end),
+      (if ((($e.conditions.ref_name.include // []) - ($d.conditions.ref_name.include // [])) | length) == 0 then empty else "include_dropped" end),
+      (if ((($d.conditions.ref_name.exclude // []) - ($e.conditions.ref_name.exclude // [])) | length) == 0 then empty else "exclude_added" end),
+      (if (($e.enforcement // "") != "active") or (($d.enforcement // "") == "active") then empty else "enforcement_downgraded" end),
+      (if ( ([ ($e.rules // [])[] | select(.type as $t | (managed | index($t)) != null and $t != "pull_request")
+               | . as $r | (($d|rule($r.type)).parameters // {}) as $dp
+               | ($r.parameters // {}) | to_entries[] | select($dp[.key] != .value) ] | length) == 0
+            and ([ ($e|prp) | to_entries[]
+               | select((.key | IN("required_approving_review_count","required_reviewers","allowed_merge_methods")) | not)
+               | select((.value|type) != "boolean")
+               | . as $kv | select((($d|prp)[$kv.key]) != $kv.value) ] | length) == 0 )
+       then empty else "managed_params_changed" end),
+      (if (([(($e.rules // [])[] | select(.type as $t | managed | index($t) | not))] - ($d.rules // [])) | length) == 0 then empty else "unmanaged_rules_changed" end)
+    ]' 2>/dev/null)" || { WEAKEN_WHY="unreadable_input"; return 1; }
+  [[ "$out" == "[]" ]] && return 0
+  WEAKEN_WHY="$(jq -r 'join(",")' <<<"$out" 2>/dev/null || echo unknown)"
+  return 1
+}
+
+# Desired-state builders: existing ruleset JSON on $1 -> desired JSON on stdout. Pure functions.
+build_desired_main() {
+  jq -c --arg name "$MAIN_RULESET" '
+    def pr: ((.rules // []) | map(select(.type=="pull_request")) | .[0].parameters) // {};
+    (pr) as $p
+    | {
+        name: $name,
+        target: "branch",
+        enforcement: "active",
+        bypass_actors: [],
+        conditions: { ref_name: {
+          include: ((((.conditions.ref_name.include) // []) + ["~DEFAULT_BRANCH"]) | unique),
+          exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
+        }},
+        rules: (
+          ((.rules // []) | map(select(.type != "pull_request" and .type != "deletion" and .type != "non_fast_forward")))
+          + [ {type: "deletion"}, {type: "non_fast_forward"},
+              {type: "pull_request", parameters: ($p + {
+                required_approving_review_count: ($p.required_approving_review_count // 0),
+                dismiss_stale_reviews_on_push: true,
+                require_code_owner_review: ($p.require_code_owner_review // false),
+                require_last_push_approval: ($p.require_last_push_approval // false),
+                required_review_thread_resolution: true
+              })} ]
+        )
+      }' <<<"$1"
+}
+
+# Tag ruleset: a new one gets an EMPTY bypass list. An existing bypass list is only narrowed
+# (RepositoryRole entries kept; Integration, Team, OrganizationAdmin, DeployKey etc. dropped).
+build_desired_tag() {
+  jq -c --arg name "$TAG_RULESET" '
+    {
+      name: $name, target: "tag", enforcement: "active",
+      bypass_actors: [ (.bypass_actors // [])[] | select(.actor_type=="RepositoryRole") ],
+      conditions: { ref_name: {
+        include: ((((.conditions.ref_name.include) // []) + ["refs/tags/v*"]) | unique),
+        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
+      }},
+      rules: ( ((.rules // []) | map(select(.type as $t | ["creation","update","deletion","non_fast_forward"] | index($t) | not)))
+               + [ {type:"creation"}, {type:"update"}, {type:"deletion"}, {type:"non_fast_forward"} ] )
+    }' <<<"$1"
 }
 
 main_compliant() {  # $1 = ruleset JSON
@@ -169,13 +250,42 @@ main_compliant() {  # $1 = ruleset JSON
 }
 
 tag_compliant() {
-  jq -e --argjson admin "$ADMIN_ROLE_ID" '
+  jq -e '
     .enforcement=="active" and has("bypass_actors")
     and ((.conditions.ref_name.include // []) | index("refs/tags/v*") != null)
     and (((.conditions.ref_name.exclude // []) | map(select(.=="~DEFAULT_BRANCH" or .=="refs/heads/main" or .=="refs/tags/v*")) | length)==0)
     and ((["creation","update","deletion","non_fast_forward"] - [.rules[].type]) | length)==0
-    and ([.bypass_actors[] | select(.actor_type!="RepositoryRole" or .actor_id!=$admin)] | length)==0
+    and ([.bypass_actors[] | select(.actor_type!="RepositoryRole")] | length)==0
   ' <<<"$1" >/dev/null 2>&1
+}
+
+# Refuse --apply for any account other than the owner.
+require_owner_login() { [[ "$1" == "$OWNER" ]] || die "--apply requires the account ${OWNER}"; }
+
+# Page through the ruleset list (100 per page, at most 50 pages). Prints one merged array.
+list_rulesets() {
+  local page=1 out acc='[]' rc n
+  while :; do
+    rc=0; out="$(api_get "${R}/rulesets?includes_parents=false&per_page=100&page=${page}")" || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    jq -e 'type=="array"' <<<"$out" >/dev/null 2>&1 || return 5
+    acc="$(jq -c -s 'add' <<<"${acc}"$'\n'"${out}")"
+    n="$(jq 'length' <<<"$out")"
+    [[ "$n" -ge 100 ]] || break
+    page=$((page+1)); [[ $page -le 50 ]] || return 6
+  done
+  printf '%s' "$acc"
+}
+
+# Pinning read-back: reads the actions PERMISSIONS endpoint (the one that carries sha_pinning_required).
+readback_pinning() {
+  local rc=0 ap2
+  ap2="$(api_get "${R}/actions/permissions")" || rc=$?
+  if [[ $rc -eq 0 && "$(jq -r '.sha_pinning_required // false' <<<"$ap2")" == "true" ]]; then
+    row P0-4 OK "read-back: full-SHA pinning required"
+  else
+    row P0-4 FAILED "read-back: full-SHA pinning not confirmed"; NONCOMPLIANT=1
+  fi
 }
 
 # Sourcing (tests) stops here: functions only, no flow.
@@ -208,7 +318,7 @@ USER_JSON="$(api_get user)" || die "cannot read the authenticated user"
 LOGIN="$(jq -r '.login // empty' <<<"$USER_JSON")"
 [[ -n "$LOGIN" ]] || die "not authenticated with gh"
 say "authenticated account: ${LOGIN}"
-if [[ "$MODE" == "apply" && "$LOGIN" != "$OWNER" ]]; then die "--apply requires the account ${OWNER}"; fi
+if [[ "$MODE" == "apply" ]]; then require_owner_login "$LOGIN"; fi
 
 REPO_JSON="$(api_get "$R")" || die "cannot read ${FULL_NAME}"
 [[ "$(jq -r '.id' <<<"$REPO_JSON")" == "$REPO_ID" ]] || die "repository ID mismatch: refusing to act on anything but ${FULL_NAME} (${REPO_ID})"
@@ -242,7 +352,7 @@ fi
 
 # 3. Main branch ruleset (P0-1, D-A) --------------------------------------
 say "-- P0-1 main ruleset"
-rc=0; RULESETS="$(api_get "${R}/rulesets?includes_parents=false&per_page=100")" || rc=$?
+rc=0; RULESETS="$(list_rulesets)" || rc=$?
 if [[ $rc -ne 0 ]]; then
   if [[ $rc -eq 3 && $PLAN_GATE -ne 0 ]]; then RULESETS="[]"; say "  rulesets not available on this plan"
   else die "cannot list rulesets (read class ${rc}); not guessing"; fi
@@ -261,33 +371,7 @@ if [[ -n "$MAIN_ID" ]]; then
 fi
 
 # Desired: merge with the existing ruleset of the same name. Every existing parameter is kept.
-DESIRED_MAIN="$(jq -c --arg name "$MAIN_RULESET" '
-  def pr: ((.rules // []) | map(select(.type=="pull_request")) | .[0].parameters) // {};
-  (pr) as $p
-  | {
-      name: $name,
-      target: "branch",
-      enforcement: "active",
-      bypass_actors: [],
-      conditions: { ref_name: {
-        include: ((((.conditions.ref_name.include) // []) + ["~DEFAULT_BRANCH"]) | unique),
-        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
-      }},
-      rules: (
-        ((.rules // []) | map(select(.type != "pull_request" and .type != "deletion" and .type != "non_fast_forward")))
-        + [ {type: "deletion"}, {type: "non_fast_forward"},
-            {type: "pull_request", parameters: ($p + {
-              required_approving_review_count: ($p.required_approving_review_count // 0),
-              dismiss_stale_reviews_on_push: true,
-              require_code_owner_review: ($p.require_code_owner_review // false),
-              require_last_push_approval: ($p.require_last_push_approval // false),
-              required_review_thread_resolution: true
-            })} ]
-      )
-    }' <<<"$EXISTING_MAIN")"
-if [[ -n "$MAIN_ID" ]]; then
-  assert_no_weakening "$EXISTING_MAIN" "$DESIRED_MAIN" || die "desired main ruleset would weaken the existing one; refusing"
-fi
+DESIRED_MAIN="$(build_desired_main "$EXISTING_MAIN")"
 
 if [[ -n "$MAIN_ID" ]] && main_compliant "$EXISTING_MAIN"; then
   row P0-1 OK "ruleset ${MAIN_RULESET} (id ${MAIN_ID}) active, empty bypass, PR + no force push + no deletion"
@@ -296,6 +380,7 @@ elif [[ $PLAN_GATE -ne 0 ]]; then
 elif [[ "$MODE" == "verify" ]]; then
   row P0-1 MISSING "ruleset ${MAIN_RULESET} absent or not compliant (bypass_actors readable, empty, no excluded main/default)"; NONCOMPLIANT=1
 elif [[ -n "$MAIN_ID" ]]; then
+  assert_no_weakening "$EXISTING_MAIN" "$DESIRED_MAIN" || die "desired main ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"
   do_write P0-1 PUT "${R}/rulesets/${MAIN_ID}" "$DESIRED_MAIN" "tighten ruleset ${MAIN_RULESET}"
 else
   do_write P0-1 POST "${R}/rulesets" "$DESIRED_MAIN" "create ruleset ${MAIN_RULESET}"
@@ -320,33 +405,25 @@ if [[ -n "$TAG_ID" ]]; then
   EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || die "ruleset ${TAG_ID} exists but its detail cannot be read; not guessing"
   jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_TAG" >/dev/null 2>&1 || die "ruleset ${TAG_ID} detail is malformed"
 fi
-HAVE_TAG=false; [[ -z "$TAG_ID" ]] || HAVE_TAG=true
-DESIRED_TAG="$(jq -c --arg name "$TAG_RULESET" --argjson admin "$ADMIN_ROLE_ID" --argjson have "$HAVE_TAG" '
-  ( if $have
-      then [ (.bypass_actors // [])[] | select(.actor_type=="RepositoryRole" and .actor_id==$admin) ]   # only ever narrows; unreadable -> []
-      else [ {actor_id: $admin, actor_type: "RepositoryRole", bypass_mode: "always"} ] end ) as $bypass
-  | {
-      name: $name, target: "tag", enforcement: "active", bypass_actors: $bypass,
-      conditions: { ref_name: {
-        include: ((((.conditions.ref_name.include) // []) + ["refs/tags/v*"]) | unique),
-        exclude: (((.conditions.ref_name.exclude) // []) - ["~DEFAULT_BRANCH","refs/heads/main","refs/tags/v*"])
-      }},
-      rules: ( ((.rules // []) | map(select(.type as $t | ["creation","update","deletion","non_fast_forward"] | index($t) | not)))
-               + [ {type:"creation"}, {type:"update"}, {type:"deletion"}, {type:"non_fast_forward"} ] )
-    }' <<<"$EXISTING_TAG")"
-if [[ -n "$TAG_ID" ]]; then
-  assert_no_weakening "$EXISTING_TAG" "$DESIRED_TAG" || die "desired tag ruleset would weaken the existing one; refusing"
-fi
+DESIRED_TAG="$(build_desired_tag "$EXISTING_TAG")"
 if [[ -n "$TAG_ID" ]] && tag_compliant "$EXISTING_TAG"; then
-  row P0-2 OK "ruleset ${TAG_RULESET} (id ${TAG_ID}) active; bypass limited to Repository admin"
+  row P0-2 OK "ruleset ${TAG_RULESET} (id ${TAG_ID}) active; bypass entries are RepositoryRole only"
 elif [[ $PLAN_GATE -ne 0 ]]; then
   plan_gate_row P0-2 "rulesets"
 elif [[ "$MODE" == "verify" ]]; then
   row P0-2 MISSING "ruleset ${TAG_RULESET} absent or not compliant"; NONCOMPLIANT=1
 elif [[ -n "$TAG_ID" ]]; then
+  assert_no_weakening "$EXISTING_TAG" "$DESIRED_TAG" || die "desired tag ruleset would weaken the existing one (${WEAKEN_WHY}); refusing"
   do_write P0-2 PUT "${R}/rulesets/${TAG_ID}" "$DESIRED_TAG" "tighten ruleset ${TAG_RULESET}"
 else
-  do_write P0-2 POST "${R}/rulesets" "$DESIRED_TAG" "create ruleset ${TAG_RULESET} (if the bypass role is rejected, record UNSUPPORTED; never drop the bypass silently)"
+  do_write P0-2 POST "${R}/rulesets" "$DESIRED_TAG" "create ruleset ${TAG_RULESET} with an empty bypass list"
+fi
+
+TAG_BYPASS_N="$(jq -r '.bypass_actors | length' <<<"$DESIRED_TAG")"
+if [[ "$TAG_BYPASS_N" == "0" ]]; then
+  row P0-2 MANUAL "tag bypass list is EMPTY (strictest). If release tagging needs it, add the 'Repository admin' role in Settings > Rules in the UI and record that in the F01-A02 evidence"
+else
+  row P0-2 MANUAL "tag bypass keeps ${TAG_BYPASS_N} RepositoryRole entr(y/ies), ids: $(jq -r '[.bypass_actors[].actor_id] | map(tostring) | join(",")' <<<"$DESIRED_TAG"); confirm in the UI that this is only 'Repository admin' and record it in the F01-A02 evidence"
 fi
 
 # 5. Code security (P0-3): enable only -------------------------------------
@@ -425,9 +502,7 @@ else
           "$(jq -nc '{github_owned_allowed: true, verified_allowed: false, patterns_allowed: []}')" "selected list: GitHub-owned only"
       fi
       if [[ "$MODE" == "apply" && "$WRITE_RESULT" == "OK" && $withpin -eq 1 ]]; then
-        rc=0; AP2="$(api_get "${R}/actions/permissions")" || rc=$?
-        if [[ $rc -eq 0 && "$(jq -r '.sha_pinning_required // false' <<<"$AP2")" == "true" ]]; then row P0-4 OK "read-back: full-SHA pinning required"
-        else row P0-4 FAILED "read-back: full-SHA pinning not confirmed"; NONCOMPLIANT=1; fi
+        readback_pinning
       fi
     fi
   fi
@@ -505,13 +580,17 @@ case "$MODE" in
   apply)
     say ""
     say "-- complete re-check in --verify mode on fresh reads"
-    vrc=0; bash "$SELF" --verify || vrc=$?
+    vrc=0; "$BASH" "$SELF" --verify || vrc=$?
     exit "$vrc" ;;
   verify)
     if [[ $NONCOMPLIANT -ne 0 ]]; then exit 2; fi
-    if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED on this account or plan; record them as such."; exit 3; fi
+    if [[ $UNSUPPORTED -ne 0 ]]; then
+      say "Exit 3 is NOT a PASS: some settings are UNSUPPORTED on this account or plan."
+      say "Each UNSUPPORTED row needs UI evidence (settings page record) before it can be accepted."
+      exit 3
+    fi
     exit 0 ;;
   *)
-    if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED on this account or plan; record them as such."; fi
+    if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED: a later --verify exits 3, which is NOT a PASS; each such row needs UI evidence."; fi
     exit 0 ;;
 esac
