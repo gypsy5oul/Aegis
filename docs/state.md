@@ -338,3 +338,11 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 - `python3 scripts/check_kit.py`: PASS.
 - A focused consistency grep found no remaining "egress decision pending", "Keycloak version pending", "GATE (a)–(e) mandatory" or `aegis_owner` text.
 - No GitHub setting was changed. No implementation was started.
+
+## 2026-12-07: client operating model received; A02 readiness check (build not started)
+
+- **Operating model:** the client delegates product, architecture, technical-lead and independent PR review to ChatGPT, including authority to merge satisfactory PRs. Claude never merges its own PRs. This is recorded as the proposal `docs/proposals/GOV-02-operating-model.md`. It is **not in force** until the owner merges it and makes the human-authored amendments in its §4 (CLAUDE.md "human merge", github-governance §5, and this file's 2026-12-05 "All future merges remain human-only" line).
+- **Phase 0:** a read-only check found it **not applied**. The administrator runbook is `docs/governance/apply-phase0.sh` (dry run by default; administrator only).
+- **RISK-06 Part A:** not attested. The results of the agent-environment inspection were given to the owner outside the repository.
+- **Dependency verification** against upstream sources is done. Results and open owner decisions were given to the owner outside the repository. They are recorded in `docs/evidence/F01-A02.md` when A02 starts.
+- **Result:** the mandatory pre-build prerequisites are unmet, so `/sd-build F01 A02` was **not** started. No GitHub setting was changed.
