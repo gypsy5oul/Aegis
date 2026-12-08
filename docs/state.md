@@ -389,6 +389,7 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
   - review-lead, complete PR at `895d7af`: NOT ACCEPTABLE (H1, H2, M1–M8). Fixed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`.
   - review-lead re-review at `3a92030`: NOT ACCEPTABLE. There was no Critical or High finding, and the code candidate looks sound. The documentation and evidence findings M-a to M-d were fixed in `eedd8a4` and `6568df8`.
   - **security-lead re-review of the runbook at `eea38dc`: ACCEPTABLE.** `--apply` is cleared, as a review input only, for the script exactly as at `eea38dc` and under the preconditions in the evidence file. Whether and when to apply is the owner's decision.
+  - review-lead focused re-check at `6568df8`: **ACCEPTABLE (ready for human review)**. P-1, L-a and L-b were addressed in `1034fd3`; L-c is left to the owner.
   - Open Low items are listed in the evidence file.
 - **Push authority for `gov/operating-model` (review-lead P-1).**
   - **2026-12-08 pushes** (`171d230` onward): authorised by the client's instruction of that day to update the existing PR #46 and "push the corrections to the existing PR #46 branch".

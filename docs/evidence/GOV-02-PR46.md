@@ -79,6 +79,7 @@ Every run was `env -i PATH=/usr/bin:/bin HOME=/tmp bash docs/governance/test-app
 | review-lead (complete PR) | `895d7af` | NOT ACCEPTABLE: H1, H2, M1–M8, L1–L9. Addressed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`; L9 is pre-existing and left as is. |
 | review-lead (complete PR, re-review) | `3a92030` | NOT ACCEPTABLE, no Critical or High. The code candidate `eea38dc` looks sound. Medium M-a to M-d and Low L-1 to L-8 are documentation and evidence findings, addressed in `eedd8a4` and `6568df8`, except L-7 and L-8 (listed below). |
 | security-lead (runbook re-review and `--apply` clearance) | `eea38dc` | **ACCEPTABLE.** No Critical, High or Medium. F1, F2, F4, F5, F6 and M1 are confirmed resolved, and M6 is acceptable. Five Low findings: N1–N4 are listed below, and N5 (this table) is fixed. **`--apply` is cleared, as a review input only, for the script exactly as at `eea38dc`, under the preconditions below.** |
+| review-lead (focused re-check of documentation changes) | `6568df8` | **ACCEPTABLE (ready for human review).** No Critical or High findings. Medium P-1 (push authority not recorded) and Low L-a and L-b were addressed in `1034fd3`. L-c (removed text remains in branch history) is an owner decision. |
 
 ## `--apply` preconditions (security-lead, 2026-12-08, script at `eea38dc`)
 
