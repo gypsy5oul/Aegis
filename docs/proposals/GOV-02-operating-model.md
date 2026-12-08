@@ -6,6 +6,21 @@
 
 **Review:** security-lead reviewed revisions 5686b55, 4d85d2d and ed2e999; all three were NOT ACCEPTABLE. A focused re-review of dfe7c30 was ACCEPTABLE, with two new should-fix items, N-SF1 and N-SF2. This revision addresses those two and the review's GOV-02 nits.
 
+**Delegated review (2026-12-08):** the delegated architect and product manager reviewed PR #46 at af6956f9ed8e684d70c38324c373f982dbd7b0dc and **approved GOV-02 in principle**. It remains a proposal until the repository owner formally adopts it (Status above). The future merge identity for the delegated reviewer is to be a dedicated, least-privileged, repository-scoped identity (R7). **No such identity exists yet**, and nothing in this repository creates, grants or stores one.
+
+**Verifiable record of the delegated merges of PR #42 and PR #43** (read-only GitHub REST API, 2026-12-08):
+
+| PR | merged_at (UTC) | merged_by | Merge commit | Commit author / committer | Signature |
+|---|---|---|---|---|---|
+| #42 | 2026-12-05T19:05:40Z | gypsy5oul | 2279ad7a9d6508a028820f6d0332160e74118aef | gypsy5oul / GitHub | verified (GitHub web-flow) |
+| #43 | 2026-12-05T19:06:12Z | gypsy5oul | 8f79166ae7bb28d9113e13b8ee628519a547ce82 | gypsy5oul / GitHub | verified (GitHub web-flow) |
+
+What this establishes:
+- Both merges were made server-side by GitHub, under the gypsy5oul account.
+- The client states that they were performed through ChatGPT's GitHub integration under explicit client delegation. This is recorded as the client's statement.
+
+What it does **not** establish: the credential type used, whether an OAuth app, a GitHub App user token or a personal access token. Git history and the pull-request API do not show it. The owner can confirm it from the account's security log (Settings → Security log, `pull_request.merge` events). That check is not required for adopting GOV-02, but it tells you which credential R7 replaces.
+
 ## 1. Proposed operating model
 
 | Role | Holder | Authority |

@@ -357,3 +357,32 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
   - The class of the credential available in agent sessions, and its containment, were reported to the owner outside the repository (RISK-06 A2/A5). The runbook's guards are not a security boundary.
   - The harness itself is isolated: PATH is stubbed, tokens are unset and every test runs under `env -i`.
 - **Tag ruleset design (P0-2):** the runbook creates the `v*` tag ruleset with an **empty** bypass list (strictest). The administrator adds the Repository admin role in the UI if release tagging needs it, which meets github-governance P0-2 ("restrict … to administrators"). `--verify` exits 3 for a non-empty tag bypass list unless the administrator passes `--tag-admin-role-id N`, and the UI evidence is recorded in F01-A02.
+
+## 2026-12-08: delegated review of PR #46; GOV-03 and GOV-04 corrections (A02 not started)
+
+- **Delegated review:** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
+- **GOV-03 (fail-closed CODEOWNERS check):** P0-5 is OK only when both contents responses are file objects with matching 40-hex SHAs, and `codeowners/errors` returns an object with an explicit, empty `errors` array. Any missing, malformed, null or unexpected response is non-compliant. Regression tests were committed first and failed (171d230), then the fix (fc0a714).
+- **GOV-04 (compliance separate from readiness):** the runbook now reports readiness rows (`RDY`) for:
+  - repository Actions secrets and environment secrets (counts only; values and names are never fetched or printed);
+  - self-hosted runners;
+  - unreadable or malformed inventory;
+  - attestation rows for cloud identity trust and RISK-06 Part A.
+
+  It prints `CONFIGURATION COMPLIANCE` and `IMPLEMENTATION READINESS: NOT ESTABLISHED` as separate lines. **A compliant `--verify` (exit 0) does not establish RISK-06 or A02 readiness.** The exit-code contract is unchanged.
+- **Live read-only dry run (2026-12-08, through a shim that refuses every `gh` write):** Phase 0 is still **not applied**. The secrets, environments and runners inventory is not readable from the agent session, and is reported as UNKNOWN, not CLEAR.
+- **Decisions recorded in the A02 brief §3** (delegated architect, 2026-12-08):
+  - TypeScript 5.9.3, the only version that satisfies the published peer ranges. It needs an owner note because it is outside the 12-month maintenance rule.
+  - axe-core is approved for development and testing only (MPL-2.0).
+  - PostgreSQL 18.7, pinned by digest.
+  - Keycloak has four roles. 26.3.5 is the production compatibility reference; the local and CI runtime is a patched 26.x release; the upgrade target is in a private assessment.
+  - gitleaks 8.30.1, checksum-verified.
+
+  Production-specific security findings and the agent-environment findings were given to the owner outside the repository.
+- **Checks:**
+  - ShellCheck **not executed**: it is not installed, and no approved source was used to install it. This is a static-analysis gap for both scripts.
+  - No dependency was installed. No GitHub setting was changed. `--apply` was not run.
+- **Result:** the A02 prerequisites are unmet:
+  - Phase 0 is not applied;
+  - RISK-06 Part A A3 fails (the agent network is unrestricted), and other items need attestation.
+
+  `/sd-build F01 A02` was **not** started.
