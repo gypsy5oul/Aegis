@@ -15,6 +15,20 @@ STUB="$W/bin"; mkdir -p "$STUB"
 PASS=0; FAIL=0
 P="repos/gypsy5oul/Aegis"
 SHA_A="$(printf 'a%.0s' $(seq 1 40))"; SHA_B="$(printf 'b%.0s' $(seq 1 40))"
+# P0-5 tree model. MAIN_SHA is the resolved default-branch commit. PIN is derived at test time from the
+# proposal file itself (never hard-coded), so the proposal text can change without editing this harness.
+MAIN_SHA="$(printf 'c%.0s' $(seq 1 40))"
+PIN="$(git hash-object "$HERE/CODEOWNERS.proposed" 2>/dev/null || true)"
+BR="$P/branches/main"; TREE_KEY="$P/git/trees/$MAIN_SHA"; CE="$P/codeowners/errors"
+mk_tree() {   # CODEOWNERS-blob-sha proposal-blob-sha
+  jq -nc --arg a "$1" --arg b "$2" --arg o "$(printf 'e%.0s' $(seq 1 40))" '{sha:$o,truncated:false,tree:[
+    {path:"README.md",mode:"100644",type:"blob",sha:$o,size:1},
+    {path:".github/CODEOWNERS",mode:"100644",type:"blob",sha:$a,size:1},
+    {path:"docs/governance/CODEOWNERS.proposed",mode:"100644",type:"blob",sha:$b,size:1}]}'
+}
+TREE_OK="$(mk_tree "$PIN" "$PIN")"
+SEL_CO='(.tree[]|select(.path==".github/CODEOWNERS"))'; SEL_PR='(.tree[]|select(.path=="docs/governance/CODEOWNERS.proposed"))'
+tmut() { jq -c "$1" <<<"$TREE_OK"; }
 
 cat >"$STUB/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
@@ -78,11 +92,19 @@ new_fixture() {
   put "$P/actions/permissions/selected-actions" '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":[]}'
   put "$P/actions/permissions/workflow" '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}'
   put "$P/actions/permissions/fork-pr-contributor-approval" '{"approval_policy":"all_external_contributors"}'
-  for e in actions/secrets actions/variables actions/runners; do put "$P/$e" '{"total_count":0}'; done
+  put "$P/actions/variables" '{"total_count":0}'
+  put "$P/actions/secrets" '{"total_count":0,"secrets":[]}'; put "$P/actions/runners" '{"total_count":0,"runners":[]}'
+  put "$P/dependabot/secrets" '{"total_count":0,"secrets":[]}'
   put "$P/environments" '{"total_count":0,"environments":[]}'
+  # P0-5 tree model: branch -> MAIN_SHA -> git tree -> codeowners/errors at MAIN_SHA.
+  put "$BR" "{\"name\":\"main\",\"commit\":{\"sha\":\"$MAIN_SHA\"}}"
+  put "$TREE_KEY" "$TREE_OK"
+  put "$CE" '{"errors":[]}'
+  # LEGACY contents-API entries: no longer read once the P0-5 redesign lands (a test asserts that). They are
+  # kept only so the pre-redesign script still reaches a compliant fixture and the red step fails for the
+  # right reasons. Remove these two lines after the green step.
   put "$P/contents/.github/CODEOWNERS" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
   put "$P/contents/docs/governance/CODEOWNERS.proposed" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
-  put "$P/codeowners/errors" '{"errors":[]}'
 }
 
 # run [ENV=VAL ...] -- args : isolated env, stdin from /dev/null (not a tty)
@@ -393,7 +415,7 @@ put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"all","sha_pinni
 put "$P/actions/permissions/workflow" '{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}'
 put "$P/actions/permissions/fork-pr-contributor-approval" '{"approval_policy":"first_time_contributors"}'
 put "$P/rules/branches/main" '[]'
-fail_with "$P/contents/.github/CODEOWNERS" "gh: Not Found (HTTP 404)"
+fail_with "$P/contents/.github/CODEOWNERS" "gh: Not Found (HTTP 404)"; put "$TREE_KEY" '{"truncated":false,"tree":[]}'
 run -- --verify; check "all non-compliant: exit 2" "$RC" 2
 hasnt "no WOULD" 'WOULD'; hasnt "no APPLIED" 'APPLIED'; nowrite "no write attempt"
 check "no -X in the stub log" "$(grep -c -- '-X' "$FIX/calls.log")" 0
@@ -419,14 +441,16 @@ r="$( ( source "$SCRIPT"; gh() { echo '{"sha_pinning_required":false}'; }; readb
 if grep -q 'FAILED' <<<"$r" && grep -q 'NC=1' <<<"$r"; then ok "read-back FAILED row when not pinned"; else bad "read-back unpinned: $r"; fi
 
 NEW_START=$((PASS+FAIL))
-CO="$P/contents/.github/CODEOWNERS"; PR_="$P/contents/docs/governance/CODEOWNERS.proposed"; CE="$P/codeowners/errors"
-file_json() { printf '{"type":"file","sha":"%s"}' "$1"; }
-
-echo "(t) GOV-03: P0-5 fails closed"
+echo "(t) GOV-03: P0-5 fails closed (one resolved commit, git tree entries, pinned baseline)"
+check "t0 PIN derived from the proposal is 40 hex" "$([[ "$PIN" =~ ^[0-9a-f]{40}$ ]] && echo yes || echo no)" yes
 new_fixture; run -- --verify
 check "t1 valid everything: verify exit 0" "$RC" 0; has "t1 P0-5 OK row" 'P0-5   OK'
 # p05 NAME : after the fixture was mutated, expect a REVIEW row, no OK row, exit 2
 p05() { run -- --verify; check "$1: exit 2" "$RC" 2; hasnt "$1: no P0-5 OK row" 'P0-5   OK'; has "$1: P0-5 REVIEW row" 'P0-5   REVIEW'; }
+# p05man NAME : expect a MANUAL row (no .github/CODEOWNERS entry), no OK row, exit 2
+p05man() { run -- --verify; check "$1: exit 2" "$RC" 2; hasnt "$1: no P0-5 OK row" 'P0-5   OK'; has "$1: P0-5 MANUAL row" 'P0-5   MANUAL'; }
+
+echo "(t-errors) codeowners/errors: exactly one JSON value, object with an explicit empty errors array"
 new_fixture; put "$CE" '{}';                       p05 "t2 errors property missing"
 new_fixture; put "$CE" '{"errors":null}';          p05 "t3 errors null"
 new_fixture; put "$CE" '{"errors":{}}';            p05 "t4 errors object"
@@ -438,39 +462,106 @@ new_fixture; fail_with "$CE" "gh: Server Error (HTTP 500)"; p05 "t9 errors HTTP 
 new_fixture; fail_with "$CE" "gh: Forbidden (HTTP 403)";    p05 "t10 errors HTTP 403"
 new_fixture; fail_with "$CE" "gh: Not Found (HTTP 404)";    p05 "t11 errors HTTP 404"
 new_fixture; put "$CE" '{"errors":[],"extra":1}'; run -- --verify; check "t12 extra properties with empty errors array: still OK, exit 0" "$RC" 0
-i=20
-for side in main prop; do
-  if [[ $side == main ]]; then F="$CO"; else F="$PR_"; fi
-  new_fixture; put "$F" '{"type":"file"}';                                   p05 "t$((i++)) $side sha missing"
-  new_fixture; put "$F" '{"type":"file","sha":null}';                         p05 "t$((i++)) $side sha null"
-  new_fixture; put "$F" "$(file_json "$(printf 'g%.0s' $(seq 1 40))")";       p05 "t$((i++)) $side sha non-hex"
-  new_fixture; put "$F" "$(file_json "${SHA_A:1}")";                          p05 "t$((i++)) $side sha 39 chars"
-  new_fixture; put "$F" "$(file_json "${SHA_A}a")";                           p05 "t$((i++)) $side sha 41 chars"
-  new_fixture; put "$F" "$(file_json "$(printf 'A%.0s' $(seq 1 40))")";       p05 "t$((i++)) $side sha upper case"
-  new_fixture; put "$F" '{"type":"file","sha":12}';                           p05 "t$((i++)) $side sha number"
-  new_fixture; put "$F" "{\"type\":\"dir\",\"sha\":\"$SHA_A\"}";              p05 "t$((i++)) $side type not file"
-  new_fixture; put "$F" "{\"sha\":\"$SHA_A\"}";                               p05 "t$((i++)) $side type missing"
-  new_fixture; put "$F" "[{\"type\":\"file\",\"sha\":\"$SHA_A\"}]";           p05 "t$((i++)) $side top-level array"
-  new_fixture; put "$F" 'not json';                                           p05 "t$((i++)) $side body not JSON"
-  new_fixture; fail_with "$F" "gh: Server Error (HTTP 500)";                  p05 "t$((i++)) $side HTTP 500"
-  new_fixture; fail_with "$F" "gh: Forbidden (HTTP 403)";                     p05 "t$((i++)) $side HTTP 403"
-done
-new_fixture; put "$PR_" "$(file_json "$SHA_B")"; p05 "t60 SHAs differ (proposal not identical)"
-new_fixture; fail_with "$PR_" "gh: Not Found (HTTP 404)"; p05 "t61 proposal file cannot be read (404)"
-new_fixture; fail_with "$CO" "gh: Not Found (HTTP 404)"
-run -- --verify; check "t62 CODEOWNERS absent: exit 2" "$RC" 2; has "t62 P0-5 MANUAL row" 'P0-5   MANUAL'; hasnt "t62 no P0-5 OK row" 'P0-5   OK'
-new_fixture; put "$CO" "$(file_json "$SHA_B")"; put "$PR_" "$(file_json "$SHA_B")"; run -- --verify
-check "t63 equal valid SHAs other than A: exit 0" "$RC" 0; has "t63 P0-5 OK row" 'P0-5   OK'
-new_fixture; put "$CE" '{}'; run --
-check "t64 dry-run with missing errors property: exit 0" "$RC" 0; hasnt "t64 no P0-5 OK row" 'P0-5   OK'
+new_fixture; put "$CE" '{"errors":[1]}{"errors":[]}';            p05 "t13 errors two values, bad then empty (F4)"
+new_fixture; put "$CE" '{"errors":[]}{"errors":[1]}';            p05 "t14 errors two values, empty then bad (F4)"
+new_fixture; put "$CE" '{"errors":[]}{"errors":[]}';             p05 "t15 errors two identical empty values (F4)"
+new_fixture; put "$CE" '{"errors":[]}[]';                        p05 "t16 errors object then array (F4)"
+new_fixture; put "$CE" $'{"errors":[]}\n'; run -- --verify;      check "t17 errors one value with a trailing newline: OK, exit 0" "$RC" 0
 
+echo "(t-branch) default-branch read resolves MAIN_SHA: object with .commit.sha of 40 lower-case hex"
+new_fixture; fail_with "$BR" "gh: Server Error (HTTP 500)"; p05 "tb20 branch HTTP 500"
+new_fixture; fail_with "$BR" "gh: Forbidden (HTTP 403)";    p05 "tb21 branch HTTP 403"
+new_fixture; fail_with "$BR" "gh: Not Found (HTTP 404)";    p05 "tb22 branch HTTP 404"
+n=22
+for body in '{}' '[]' 'not json' '"x"' '{"commit":{}}' '{"commit":null}' '{"commit":"abc"}' '{"commit":[]}' '{"commit":{"sha":null}}' '{"commit":{"sha":12}}' \
+            "{\"commit\":{\"sha\":\"${MAIN_SHA:1}\"}}" "{\"commit\":{\"sha\":\"${MAIN_SHA}c\"}}" "{\"commit\":{\"sha\":\"$(printf 'C%.0s' $(seq 1 40))\"}}" "{\"commit\":{\"sha\":\"$(printf 'g%.0s' $(seq 1 40))\"}}" \
+            "{\"sha\":\"$MAIN_SHA\"}" "[{\"commit\":{\"sha\":\"$MAIN_SHA\"}}]" \
+            "{\"commit\":{\"sha\":\"$MAIN_SHA\"}}{\"commit\":{\"sha\":\"$MAIN_SHA\"}}" "{\"commit\":{}}{\"commit\":{\"sha\":\"$MAIN_SHA\"}}"; do
+  n=$((n+1)); new_fixture; put "$BR" "$body"; p05 "tb$n branch malformed ${body:0:60}"
+done
+
+echo "(t-tree) git tree at MAIN_SHA: object, truncated==false, tree array; single JSON value"
+new_fixture; fail_with "$TREE_KEY" "gh: Server Error (HTTP 500)"; p05 "tt40 tree HTTP 500"
+new_fixture; fail_with "$TREE_KEY" "gh: Forbidden (HTTP 403)";    p05 "tt41 tree HTTP 403"
+new_fixture; fail_with "$TREE_KEY" "gh: Not Found (HTTP 404)";    p05 "tt42 tree HTTP 404"
+n=42
+for body in '[]' 'not json' '"x"' '{}' '{"truncated":false}' "$(tmut 'del(.truncated)')" "$(tmut '.truncated=true')" "$(tmut '.truncated="false"')" "$(tmut '.truncated=null')" \
+            "$(tmut '.tree=null')" "$(tmut '.tree={}')" "$(tmut '.tree="x"')" "$(tmut 'del(.tree)')" \
+            "${TREE_OK}${TREE_OK}" "{\"type\":\"dir\"}${TREE_OK}" "${TREE_OK}{\"type\":\"dir\"}"; do
+  n=$((n+1)); new_fixture; put "$TREE_KEY" "$body"; p05 "tt$n tree malformed ${body:0:50}"
+done
+new_fixture; put "$TREE_KEY" "$(tmut '.truncated=true | .tree=[]')"; p05 "tt$((n+1)) truncated tree is never treated as 'no CODEOWNERS'"
+
+echo "(t-entries) CODEOWNERS and proposal entries: unique blob, mode 100644, 40-hex sha"
+i=60
+for side in CO PR; do
+  S="SEL_$side"; S="${!S}"
+  new_fixture; put "$TREE_KEY" "$(tmut "del($S.sha)")";                                   p05 "te$((i++)) $side sha missing"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=null")";                                   p05 "te$((i++)) $side sha null"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=\"$(printf 'g%.0s' $(seq 1 40))\"")";      p05 "te$((i++)) $side sha non-hex"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=\"${PIN:1}\"")";                           p05 "te$((i++)) $side sha 39 chars"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=\"${PIN}a\"")";                            p05 "te$((i++)) $side sha 41 chars"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=\"${PIN^^}\"")";                           p05 "te$((i++)) $side sha upper case"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.sha=12")";                                     p05 "te$((i++)) $side sha number"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.type=\"tree\" | $S.mode=\"040000\"")";         p05 "te$((i++)) $side is a directory (tree)"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.type=\"commit\" | $S.mode=\"160000\"")";       p05 "te$((i++)) $side is a submodule (commit, 160000)"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.mode=\"120000\"")";                            p05 "te$((i++)) $side is a symlink (120000)"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.mode=\"100755\"")";                            p05 "te$((i++)) $side is executable (100755)"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.mode=\"100664\"")";                            p05 "te$((i++)) $side mode 100664"
+  new_fixture; put "$TREE_KEY" "$(tmut "$S.mode=100644")";                                p05 "te$((i++)) $side mode is a number"
+  new_fixture; put "$TREE_KEY" "$(tmut "del($S.mode)")";                                  p05 "te$((i++)) $side mode missing"
+  new_fixture; put "$TREE_KEY" "$(tmut "del($S.type)")";                                  p05 "te$((i++)) $side type missing"
+  new_fixture; put "$TREE_KEY" "$(tmut ".tree += [$S]")";                                 p05 "te$((i++)) $side duplicate entry, same sha"
+  new_fixture; put "$TREE_KEY" "$(tmut ".tree += [$S | .sha=\"$SHA_B\"]")";               p05 "te$((i++)) $side duplicate entry, different sha"
+done
+new_fixture; put "$TREE_KEY" "$(tmut '.tree |= map(select(.path!="docs/governance/CODEOWNERS.proposed"))')"; p05 "te$((i++)) proposal missing from the tree"
+new_fixture; put "$TREE_KEY" "$(tmut '.tree |= map(select(.path!="docs/governance/CODEOWNERS.proposed")) | .truncated=true')"; p05 "te$((i++)) proposal missing and tree truncated"
+
+echo "(t-pin) content identity is the pinned baseline, not just live == proposal"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$SHA_B" "$SHA_B")"; p05 "t80 live == proposal but both differ from the pin (F2)"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$SHA_B" "$PIN")"; p05 "t81 live differs from proposal == pin"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$PIN" "$SHA_B")"; p05 "t82 live == pin, proposal differs"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$SHA_A" "$SHA_B")"; p05 "t83 live and proposal differ, neither is the pin"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$SHA_A" "$SHA_A")"; p05 "t84 live == proposal == SHA_A, not the pin"
+new_fixture; put "$TREE_KEY" "$(mk_tree "$PIN" "$PIN")"; run -- --verify; check "t85 live == proposal == pin: exit 0" "$RC" 0; has "t85 P0-5 OK row" 'P0-5   OK'
+EXP="$( ( source "$SCRIPT"; printf '%s' "${EXPECTED_CODEOWNERS_BLOB:-}" ) 2>/dev/null )"
+check "t86 EXPECTED_CODEOWNERS_BLOB is defined as 40 lower-case hex" "$([[ "$EXP" =~ ^[0-9a-f]{40}$ ]] && echo yes || echo no)" yes
+check "t87 EXPECTED_CODEOWNERS_BLOB equals git hash-object of CODEOWNERS.proposed" "$EXP" "$PIN"
+
+echo "(t-manual) no .github/CODEOWNERS entry is MANUAL"
+new_fixture; put "$TREE_KEY" "$(tmut '.tree |= map(select(.path!=".github/CODEOWNERS"))')"; p05man "t90 CODEOWNERS entry absent"
+new_fixture; put "$TREE_KEY" '{"truncated":false,"tree":[]}';                                  p05man "t91 empty tree"
+new_fixture; put "$TREE_KEY" "$(tmut '.tree |= map(select(.path!=".github/CODEOWNERS" and .path!="docs/governance/CODEOWNERS.proposed"))')"; p05man "t92 neither file in the tree"
+new_fixture; put "$TREE_KEY" "$(tmut '(.tree[]|select(.path==".github/CODEOWNERS")).path=".GITHUB/CODEOWNERS"')"; p05man "t93 path differs in case only"
+new_fixture; put "$TREE_KEY" "$(tmut '(.tree[]|select(.path==".github/CODEOWNERS")).path=".github/CODEOWNERS.bak"')"; p05man "t94 only a similarly named file"
+new_fixture; put "$TREE_KEY" "$(tmut '(.tree[]|select(.path==".github/CODEOWNERS")).path="CODEOWNERS"')"; p05man "t95 CODEOWNERS only at the repository root"
+new_fixture; put "$CE" '{}'; run --
+check "t96 dry-run with missing errors property: exit 0" "$RC" 0; hasnt "t96 no P0-5 OK row" 'P0-5   OK'
+new_fixture; put "$TREE_KEY" "$(mk_tree "$SHA_B" "$SHA_B")"; run --
+check "t97 dry-run with a non-pinned CODEOWNERS: exit 0" "$RC" 0; has "t97 P0-5 REVIEW row" 'P0-5   REVIEW'; hasnt "t97 no P0-5 OK row" 'P0-5   OK'
+
+echo "(t-calls) every P0-5 read is at the one resolved commit; the contents API is not used"
+new_fixture; run -- --verify
+L="$FIX/calls.log"
+check "t100 default branch read once" "$(grep -cx "GET $P/branches/main" "$L")" 1
+check "t101 tree read once at MAIN_SHA with recursive=1" "$(grep -cxF "GET $P/git/trees/$MAIN_SHA?recursive=1" "$L")" 1
+check "t102 codeowners/errors read once at ref=MAIN_SHA" "$(grep -cxF "GET $P/codeowners/errors?ref=$MAIN_SHA" "$L")" 1
+check "t103 no contents API call at all" "$(grep -c 'contents/' "$L")" 0
+check "t104 no contents/.github/CODEOWNERS call" "$(grep -c 'contents/.github/CODEOWNERS' "$L")" 0
+check "t105 no P0-5 read by branch name" "$(grep -cE 'ref=main|git/trees/main|codeowners/errors$' "$L")" 0
+check "t106 every tree and codeowners read carries MAIN_SHA" "$(grep -E 'git/trees|codeowners' "$L" | grep -vc "$MAIN_SHA")" 0
+check "t107 branch read precedes the tree and errors reads" "$(awk -v b="GET $P/branches/main" -v m="$MAIN_SHA" '$0==b{x=NR} index($0,"git/trees/" m){t=NR} index($0,"codeowners/errors"){e=NR} END{print (x>0 && t>x && e>x) ? "yes" : "no"}' "$L")" yes
+nowrite "t108 no write"
+new_fixture; run --
+check "t109 dry run: no contents API call" "$(grep -c 'contents/' "$FIX/calls.log")" 0
+check "t110 dry run: tree read at MAIN_SHA" "$(grep -cF "git/trees/$MAIN_SHA?recursive=1" "$FIX/calls.log")" 1
 echo "(u) GOV-04: RDY rows, repository Actions secrets"
 rdy() { has "$1" "RDY    $2 +$3"; }
 new_fixture; run -- --verify
 check "u1 verify exit 0" "$RC" 0
 rdy "u1 secrets 0 CLEAR" CLEAR 'repository Actions secrets: 0'
 new_fixture; put "$P/actions/secrets" '{"total_count":3,"secrets":[{"name":"CANARY_SECRET_NAME"}]}'; run -- --verify
-rdy "u2 secrets 3 ATTENTION" ATTENTION 'repository Actions secrets: 3\b.*RISK-06 B3'
+rdy "u2 secrets 3 ATTENTION" ATTENTION 'repository Actions secrets: 3\b.*RISK-06 B4'
 hasnt "u2 CANARY name never printed" 'CANARY_SECRET_NAME'; check "u2 canary absent from stderr" "$(grep -c CANARY "$ERR")" 0
 hasnt "u2 no INV row for actions/secrets" 'INV +INFO +actions/secrets'; nowrite "u2 no write"
 for code in 403 500 404; do
@@ -499,7 +590,7 @@ check "v2 name URL-encoded in the request" "$(grep -c '^GET .*environments/prod%
 check "v2 second environment requested" "$(grep -c '^GET .*environments/staging/secrets' "$FIX/calls.log")" 1
 hasnt "v2 environment names never printed" 'prod env|staging'
 new_fixture; env_setup; put "$P/environments/staging/secrets" '{"total_count":2,"secrets":[{"name":"CANARY_SECRET_NAME"},{"name":"CANARY_2"}]}'; run -- --verify
-rdy "v3 one environment with secrets ATTENTION" ATTENTION 'environment secrets:.*RISK-06 B3'
+rdy "v3 one environment with secrets ATTENTION" ATTENTION 'environment secrets:.*RISK-06 B4'
 hasnt "v3 no CLEAR environment row" 'RDY    CLEAR +environment secrets'
 hasnt "v3 CANARY never printed" 'CANARY'; check "v3 exit 0" "$RC" 0; nowrite "v3 no write"
 for code in 403 500 404; do
@@ -547,7 +638,7 @@ done
 echo "(x) GOV-04: always-present ATTEST rows"
 for mode in --verify ""; do
   new_fixture; run -- $mode
-  rdy "x1 OIDC ATTEST (${mode:-dry-run})" ATTEST 'cloud identity \(OIDC\) trust cannot be verified from GitHub.*RISK-06 B5'
+  rdy "x1 OIDC ATTEST (${mode:-dry-run})" ATTEST 'cloud identity \(OIDC\) trust cannot be verified from GitHub.*RISK-06 B7'
   rdy "x2 Part A ATTEST (${mode:-dry-run})" ATTEST 'RISK-06 Part A'
 done
 new_fixture; fail_with "$P/actions/secrets" "gh: Error (HTTP 500)"; fail_with "$P/actions/runners" "gh: Error (HTTP 500)"; fail_with "$P/environments" "gh: Error (HTTP 500)"; run -- --verify
@@ -569,12 +660,12 @@ check "y4 dry-run: exit 0" "$RC" 0; has "y4 NOT EVALUATED" '^CONFIGURATION COMPL
 has "y4 readiness line" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'; has "y4 disclaimer" 'does not establish RISK-06 or A02 readiness'
 new_fixture; put "$P/private-vulnerability-reporting" '{"enabled":false}'; run --
 check "y5 dry-run with pending changes: exit 0" "$RC" 0; has "y5 NOT EVALUATED" '^CONFIGURATION COMPLIANCE: NOT EVALUATED \(dry run\)$'
-new_fixture; put "$P/actions/secrets" '{"total_count":4}'; put "$P/actions/runners" '{"total_count":1}'; env_setup
-put "$P/environments/staging/secrets" '{"total_count":1}'; run -- --verify
+new_fixture; put "$P/actions/secrets" '{"total_count":4,"secrets":[{"name":"S1"}]}'; put "$P/actions/runners" '{"total_count":1,"runners":[{"name":"R1"}]}'; env_setup
+put "$P/environments/staging/secrets" '{"total_count":1,"secrets":[{"name":"S2"}]}'; run -- --verify
 check "y6 compliant settings, secrets and runners present: exit 0" "$RC" 0
 has "y6 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'; rdy "y6 runner row BLOCKED" BLOCKED 'self-hosted runners: 1'
 rdy "y6 secrets row ATTENTION" ATTENTION 'repository Actions secrets: 4'; has "y6 readiness NOT ESTABLISHED" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'; nowrite "y6 no write"
-new_fixture; put "$P/actions/secrets" '{"total_count":4}'; put "$P/actions/runners" '{"total_count":1}'; run --
+new_fixture; put "$P/actions/secrets" '{"total_count":4,"secrets":[{"name":"S1"}]}'; put "$P/actions/runners" '{"total_count":1,"runners":[{"name":"R1"}]}'; run --
 check "y7 dry-run with secrets and runners: exit 0" "$RC" 0; nowrite "y7 no write"
 new_fixture; for e in actions/secrets actions/runners environments; do fail_with "$P/$e" "gh: Error (HTTP 500)"; done; run -- --verify
 check "y8 every readiness read failing, settings compliant: exit 0" "$RC" 0; has "y8 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'
@@ -582,6 +673,13 @@ new_fixture; for e in actions/secrets actions/runners environments; do put "$P/$
 check "y9 every readiness body malformed, settings compliant: exit 0" "$RC" 0; has "y9 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'
 new_fixture; fail_with "$P/rulesets/11" "gh: Server Error (HTTP 500)"; run -- --verify
 check "y10 aborted run: exit 1" "$RC" 1; hasnt "y10 no COMPLIANT claim on abort" 'CONFIGURATION COMPLIANCE: COMPLIANT'
+hasnt "y10 no CONFIGURATION COMPLIANCE line on abort" '^CONFIGURATION COMPLIANCE:'
+hasnt "y10 no IMPLEMENTATION READINESS line on abort" '^IMPLEMENTATION READINESS:'
+check "y10 neither summary line on stderr" "$(grep -cE '^(CONFIGURATION COMPLIANCE|IMPLEMENTATION READINESS):' "$ERR")" 0
+new_fixture; fail_with "$P/rulesets/11" "gh: Server Error (HTTP 500)"; run --
+check "y11 aborted dry run: exit 1" "$RC" 1; hasnt "y11 no summary lines on abort" '^(CONFIGURATION COMPLIANCE|IMPLEMENTATION READINESS):'
+new_fixture; put "$P" "$(jq -c '.id=1' "$FIX/${P//\//__}.json")"; run -- --verify
+check "y12 identity abort: exit 1" "$RC" 1; hasnt "y12 no summary lines on abort" '^(CONFIGURATION COMPLIANCE|IMPLEMENTATION READINESS):'
 echo "(z) GOV-04: inventory rows and call hygiene"
 new_fixture; run -- --verify
 hasnt "z1 no INV row for actions/secrets" 'INV +INFO +actions/secrets'; hasnt "z1 no INV row for actions/runners" 'INV +INFO +actions/runners'
@@ -589,6 +687,135 @@ has "z1 INV row for actions/variables remains" 'INV +INFO +actions/variables'
 nowrite "z1 no write"; check "z1 no -X in the stub log" "$(grep -c -- '-X' "$FIX/calls.log")" 0
 check "z1 secrets endpoint read once" "$(grep -c '^GET .*/actions/secrets' "$FIX/calls.log")" 1
 check "z1 runners endpoint read once" "$(grep -c '^GET .*/actions/runners' "$FIX/calls.log")" 1
+echo "(aa) RISK-06 IDs: secrets rows cite B4, OIDC ATTEST cites B7, runners stay B1"
+new_fixture
+put "$P/actions/secrets" '{"total_count":2,"secrets":[{"name":"CANARY_A"}]}'
+put "$P/dependabot/secrets" '{"total_count":1,"secrets":[{"name":"CANARY_D"}]}'
+put "$P/actions/runners" '{"total_count":1,"runners":[{"name":"CANARY_R"}]}'
+env_setup; put "$P/environments/staging/secrets" '{"total_count":1,"secrets":[{"name":"CANARY_E"}]}'
+run -- --verify
+check "aa0 exit 0" "$RC" 0
+rdy "aa1 repository secrets cite B4" ATTENTION 'repository Actions secrets: 2\b.*RISK-06 B4'
+rdy "aa2 environment secrets cite B4" ATTENTION 'environment secrets:.*RISK-06 B4'
+rdy "aa3 Dependabot secrets cite B4" ATTENTION 'Dependabot secrets: 1\b.*RISK-06 B4'
+rdy "aa4 runners still cite B1" BLOCKED 'self-hosted runners: 1\b.*RISK-06 B1'
+rdy "aa5 OIDC ATTEST cites B7" ATTEST 'cloud identity \(OIDC\).*RISK-06 B7'
+hasnt "aa6 no RDY row cites RISK-06 B3" 'RDY .*RISK-06 B3'
+hasnt "aa7 no RDY row cites RISK-06 B5" 'RDY .*RISK-06 B5'
+check "aa8 three secrets rows cite B4" "$(grep -c 'RDY .*ATTENTION.*RISK-06 B4' "$OUT")" 3
+hasnt "aa9 no CANARY name printed" 'CANARY'; hasnt "aa10 environment names never printed" 'prod env|staging'; nowrite "aa11 no write"
+new_fixture; run --
+hasnt "aa12 dry run: no RDY row cites B3 or B5" 'RDY .*RISK-06 B[35]'; rdy "aa13 dry run: OIDC ATTEST cites B7" ATTEST 'RISK-06 B7'
+
+echo "(ab) Dependabot secrets row (L3, F6): counts only, never changes the exit code"
+new_fixture; run -- --verify
+check "ab1 exit 0" "$RC" 0; rdy "ab1 CLEAR" CLEAR 'Dependabot secrets: 0'
+check "ab1 read once" "$(grep -c "^GET $P/dependabot/secrets" "$FIX/calls.log")" 1
+hasnt "ab1 no INV row for dependabot" 'INV +INFO +dependabot'
+new_fixture; put "$P/dependabot/secrets" '{"total_count":3,"secrets":[{"name":"CANARY_D"}]}'; run -- --verify
+rdy "ab2 ATTENTION with count and B4" ATTENTION 'Dependabot secrets: 3\b.*RISK-06 B4'; check "ab2 exit 0" "$RC" 0
+hasnt "ab2 CANARY name never printed" 'CANARY'; nowrite "ab2 no write"
+new_fixture; put "$P/dependabot/secrets" '{"total_count":123456789,"secrets":[]}'; run -- --verify
+rdy "ab3 nine-digit count accepted" ATTENTION 'Dependabot secrets: 123456789\b'
+for code in 403 404 500; do
+  new_fixture; fail_with "$P/dependabot/secrets" "gh: Error (HTTP $code)"; run -- --verify
+  rdy "ab4 HTTP $code UNKNOWN" UNKNOWN 'Dependabot secrets:'; check "ab4 HTTP $code: exit 0" "$RC" 0
+  hasnt "ab4 HTTP $code: no CLEAR Dependabot row" 'RDY    CLEAR +Dependabot'
+done
+new_fixture; fail_with "$P/dependabot/secrets" "gh: Error (HTTP 500)"; put "$P/private-vulnerability-reporting" '{"enabled":false}'; run -- --verify
+check "ab5 unreadable Dependabot row does not mask a real non-compliance: exit 2" "$RC" 2
+new_fixture; put "$P/dependabot/secrets" '{"total_count":5,"secrets":[{}]}'; run --
+check "ab6 dry run with Dependabot secrets: exit 0" "$RC" 0; rdy "ab6 ATTENTION in dry run" ATTENTION 'Dependabot secrets: 5'
+
+echo "(ac) count validation (F6) and single-document JSON (F4) for every count read"
+cnt_bodies() {   # $1 = item-array key; prints one body per line
+  local k="$1"
+  printf '%s\n' "{\"total_count\":0,\"$k\":[{}]}" "{\"total_count\":0}" "{\"total_count\":1234567890,\"$k\":[]}" "{\"total_count\":1,\"$k\":[{},{}]}" \
+    "{\"total_count\":0,\"$k\":null}" "{\"total_count\":0,\"$k\":{}}" "{\"total_count\":0,\"$k\":\"x\"}" "{\"$k\":[]}" \
+    "{\"total_count\":0,\"$k\":[]}{\"total_count\":0,\"$k\":[]}" "{\"total_count\":2,\"$k\":[{}]}{\"total_count\":0,\"$k\":[]}" \
+    "{\"total_count\":0,\"$k\":[]}{\"total_count\":2,\"$k\":[{}]}" "{\"total_count\":0,\"$k\":[]}[]"
+}
+for spec in "actions/secrets|secrets|repository Actions secrets|CLEAR +repository Actions secrets" \
+            "actions/runners|runners|self-hosted runners|CLEAR +self-hosted runners" \
+            "dependabot/secrets|secrets|Dependabot secrets|CLEAR +Dependabot secrets"; do
+  IFS='|' read -r ep key label clr <<<"$spec"; n=0
+  while IFS= read -r body; do
+    n=$((n+1)); new_fixture; put "$P/$ep" "$body"; run -- --verify
+    rdy "ac $ep.$n UNKNOWN ${body:0:70}" UNKNOWN "$label:"; hasnt "ac $ep.$n never CLEAR or counted" "RDY    (CLEAR|ATTENTION|BLOCKED) +$label"
+    check "ac $ep.$n exit 0" "$RC" 0
+  done < <(cnt_bodies "$key")
+done
+n=0
+while IFS= read -r body; do      # per-environment secrets
+  n=$((n+1)); new_fixture; env_setup; put "$P/environments/prod%20env/secrets" "$body"; run -- --verify
+  rdy "ac env-secrets.$n UNKNOWN ${body:0:70}" UNKNOWN 'environment secrets:'; hasnt "ac env-secrets.$n never CLEAR" 'RDY    CLEAR +environment secrets'
+done < <(cnt_bodies secrets)
+n=0
+while IFS= read -r body; do      # environment list
+  n=$((n+1)); new_fixture; put "$P/environments" "$body"; put "$P/environments/x/secrets" '{"total_count":0,"secrets":[]}'; run -- --verify
+  rdy "ac env-list.$n UNKNOWN ${body:0:70}" UNKNOWN 'environment secrets:'; hasnt "ac env-list.$n never CLEAR" 'RDY    CLEAR +environment secrets'
+done < <(cnt_bodies environments)
+new_fixture; put "$P/environments" '{"total_count":1,"environments":[{"name":"x"}]}'; put "$P/environments/x/secrets" '{"total_count":0,"secrets":[]}'; run -- --verify
+rdy "ac positive: list of one environment, zero secrets CLEAR" CLEAR 'environment secrets: 0 across 1 environment\(s\)'
+new_fixture; put "$P/environments" '{"total_count":0,"environments":[{"name":"x"}]}'; put "$P/environments/x/secrets" '{"total_count":0,"secrets":[]}'; run -- --verify
+rdy "ac environment list longer than total_count UNKNOWN" UNKNOWN 'environment secrets:'; hasnt "ac environment list longer than total_count: no CLEAR" 'RDY    CLEAR +environment secrets'
+new_fixture; put "$P/actions/secrets" '{"total_count":123456789,"secrets":[]}'; run -- --verify
+rdy "ac nine-digit repository secrets count accepted" ATTENTION 'repository Actions secrets: 123456789\b'
+new_fixture; put "$P/actions/runners" '{"total_count":123456789,"runners":[]}'; run -- --verify
+rdy "ac nine-digit runners count accepted" BLOCKED 'self-hosted runners: 123456789\b'
+
+echo "(ad) environment names (F5): '.', '..' and empty are malformed"
+n=0
+for body in '{"total_count":1,"environments":[{"name":"."}]}' '{"total_count":1,"environments":[{"name":".."}]}' '{"total_count":1,"environments":[{"name":""}]}' \
+            '{"total_count":2,"environments":[{"name":"staging"},{"name":"."}]}' '{"total_count":2,"environments":[{"name":".."},{"name":"staging"}]}' \
+            '{"total_count":2,"environments":[{"name":"staging"},{"name":""}]}' '{"total_count":1,"environments":[{"name":5}]}' '{"total_count":1,"environments":[{"name":null}]}' \
+            '{"total_count":1,"environments":[{}]}' '{"total_count":1,"environments":["staging"]}'; do
+  n=$((n+1)); new_fixture
+  put "$P/environments" "$body"
+  for nm in . .. ""; do put "$P/environments/$nm/secrets" '{"total_count":0,"secrets":[]}'; done   # a naive reader would see CLEAR
+  put "$P/environments/staging/secrets" '{"total_count":0,"secrets":[]}'
+  run -- --verify
+  rdy "ad.$n UNKNOWN $body" UNKNOWN 'environment secrets:'; hasnt "ad.$n never CLEAR" 'RDY    CLEAR +environment secrets'
+  check "ad.$n no dot-segment or empty-segment request" "$(grep -cE "environments/(\.|\.\.|)/secrets" "$FIX/calls.log")" 0
+  check "ad.$n exit 0" "$RC" 0
+done
+new_fixture; put "$P/environments" '{"total_count":2,"environments":[{"name":"CANARY_ENV"},{"name":"."}]}'; put "$P/environments/CANARY_ENV/secrets" '{"total_count":0,"secrets":[]}'; run -- --verify
+hasnt "ad11 environment names never printed even when the list is malformed" 'CANARY_ENV'
+new_fixture; put "$P/environments" '{"total_count":2,"environments":[{"name":"a.b"},{"name":"..x"}]}'
+put "$P/environments/a.b/secrets" '{"total_count":0,"secrets":[]}'; put "$P/environments/..x/secrets" '{"total_count":0,"secrets":[]}'; run -- --verify
+rdy "ad12 names merely containing dots are valid" CLEAR 'environment secrets: 0 across 2 environment\(s\)'
+
+echo "(ae) --help (L1)"
+new_fixture; run -- --help
+check "ae1 --help exit 0" "$RC" 0
+hasnt "ae2 no output line starts with ##" '^##'
+check "ae2 no ## line on stderr" "$(grep -c '^##' "$ERR")" 0
+for tok in --dry-run --apply --verify --tag-admin-role-id; do has "ae3 mentions $tok" "$tok"; done
+for code in 0 1 2 3 64; do has "ae4 mentions exit code $code" "[Ee]xit[^0-9]{0,15}\\b${code}\\b"; done
+check "ae5 --help makes no gh call" "$(wc -l <"$FIX/calls.log" | tr -d ' ')" 0
+check "ae6 every help line is a comment line" "$(grep -vc '^#' "$OUT")" 0
+run -- -h; check "ae7 -h exit 0" "$RC" 0; hasnt "ae7 -h: no ## line" '^##'
+
+echo "(af) exit 64 is unchanged"
+new_fixture
+run -- --bogus; check "af1 unknown argument: exit 64" "$RC" 64
+run -- --verify --apply; check "af2 two modes: exit 64" "$RC" 64
+run -- --dry-run --verify; check "af3 two modes: exit 64" "$RC" 64
+check "af4 no gh call before an argument error" "$(wc -l <"$FIX/calls.log" | tr -d ' ')" 0
+
+echo "(ag) successful --apply on a fully compliant fixture (L6/F7): no writes needed, one summary"
+if declare -F pty_apply >/dev/null; then
+  new_fixture; pty_apply "gypsy5oul/Aegis"
+  check "ag1 pty apply, nothing to change: exit 0" "$RC" 0
+  check "ag2 exactly one CONFIGURATION COMPLIANCE line in total" "$(grep -c '^CONFIGURATION COMPLIANCE: ' "$OUT")" 1
+  has "ag3 that line says COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT'
+  check "ag4 exactly one IMPLEMENTATION READINESS line" "$(grep -c '^IMPLEMENTATION READINESS: NOT ESTABLISHED' "$OUT")" 1
+  hasnt "ag5 no APPLIED line" 'APPLIED'; nowrite "ag6 no write attempt"
+  check "ag7 re-check ran once in verify mode" "$(grep -c 're-check in --verify mode' "$OUT")" 1
+  check "ag8 apply reads the P0-5 tree at MAIN_SHA in the re-check" "$(grep -cF "git/trees/$MAIN_SHA?recursive=1" "$FIX/calls.log")" 2
+else
+  echo "  SKIP (ag): script(1) cannot allocate a pseudo-terminal here"
+fi
 NEW_COUNT=$((PASS+FAIL-NEW_START))
 echo "new GOV-03/GOV-04 assertions: $NEW_COUNT"
 
