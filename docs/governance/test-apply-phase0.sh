@@ -100,11 +100,6 @@ new_fixture() {
   put "$BR" "{\"name\":\"main\",\"commit\":{\"sha\":\"$MAIN_SHA\"}}"
   put "$TREE_KEY" "$TREE_OK"
   put "$CE" '{"errors":[]}'
-  # LEGACY contents-API entries: no longer read once the P0-5 redesign lands (a test asserts that). They are
-  # kept only so the pre-redesign script still reaches a compliant fixture and the red step fails for the
-  # right reasons. Remove these two lines after the green step.
-  put "$P/contents/.github/CODEOWNERS" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
-  put "$P/contents/docs/governance/CODEOWNERS.proposed" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
 }
 
 # run [ENV=VAL ...] -- args : isolated env, stdin from /dev/null (not a tty)
@@ -705,7 +700,8 @@ hasnt "aa7 no RDY row cites RISK-06 B5" 'RDY .*RISK-06 B5'
 check "aa8 three secrets rows cite B4" "$(grep -c 'RDY .*ATTENTION.*RISK-06 B4' "$OUT")" 3
 hasnt "aa9 no CANARY name printed" 'CANARY'; hasnt "aa10 environment names never printed" 'prod env|staging'; nowrite "aa11 no write"
 new_fixture; run --
-hasnt "aa12 dry run: no RDY row cites B3 or B5" 'RDY .*RISK-06 B[35]'; rdy "aa13 dry run: OIDC ATTEST cites B7" ATTEST 'RISK-06 B7'
+hasnt "aa12 dry run: no RDY row cites B3 or B5" 'RDY .*RISK-06 B[35]'; rdy "aa13 dry run: OIDC ATTEST row cites B7" ATTEST 'cloud identity.*RISK-06 B7'
+check "aa14 dry run: exactly two ATTEST rows (OIDC/B7 and Part A)" "$(grep -Ec 'RDY +ATTEST +' "$OUT")" 2
 
 echo "(ab) Dependabot secrets row (L3, F6): counts only, never changes the exit code"
 new_fixture; run -- --verify

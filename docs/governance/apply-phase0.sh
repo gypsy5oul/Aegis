@@ -4,29 +4,39 @@
 # Run by the repository ADMINISTRATOR, never by an agent (github-governance.md §5).
 # Targets gypsy5oul/Aegis only. The default mode is a non-mutating dry run.
 #
-#   bash docs/governance/apply-phase0.sh             # dry run: inspect and report (exit 0)
+# Usage:
+#   bash docs/governance/apply-phase0.sh             # same as --dry-run: inspect and report
+#   bash docs/governance/apply-phase0.sh --dry-run   # non-mutating: inspect and report (exit 0)
 #   bash docs/governance/apply-phase0.sh --apply     # apply missing settings, then re-run --verify
-#   bash docs/governance/apply-phase0.sh --verify    # read-only; exit 0 compliant,
-#                                                    #   2 non-compliant, 3 only UNSUPPORTED rows
+#   bash docs/governance/apply-phase0.sh --verify    # read-only compliance check
+#   bash docs/governance/apply-phase0.sh --verify --tag-admin-role-id N
+#       N (digits only) is the numeric ID of the "Repository admin" role, as read by the
+#       administrator from the UI. Without it, any non-empty tag bypass list makes --verify
+#       exit 3 ("needs UI evidence: confirm only Repository admin"). With it, the P0-2 row is
+#       OK only if every bypass entry has actor_id N.
+#   bash docs/governance/apply-phase0.sh --help      # print this header (also -h)
+#
+# Exit codes:
+#   exit 0   dry run finished, or --verify found everything compliant
+#   exit 1   aborted (identity, repository or read failure, refused --apply, refused weakening)
+#   exit 2   --verify found something non-compliant
+#   exit 3   --verify found only UNSUPPORTED rows (NOT a PASS: each needs UI evidence)
+#   exit 64  bad command line (unknown argument, two modes, bad --tag-admin-role-id)
 #
 # Exit 0 means CONFIGURATION COMPLIANCE ONLY (the settings this script checks). It does NOT
 # establish RISK-06 or A02 implementation readiness. Readiness is reported separately:
-#   - RDY rows, status CLEAR, ATTENTION, BLOCKED, UNKNOWN or ATTEST, counts only (never names
-#     or values): repository Actions secrets (ATTENTION if any, RISK-06 B3), environment
-#     secrets (ATTENTION if any, RISK-06 B3), self-hosted runners (BLOCKED if any, RISK-06 B1),
+#   - RDY rows, status CLEAR, ATTENTION, BLOCKED, UNKNOWN or ATTEST, counts only. Secret
+#     values are never fetched, and secret, runner and environment names are never printed or
+#     stored. Rows: repository Actions secrets, environment secrets and Dependabot secrets
+#     (ATTENTION if any, RISK-06 B4), self-hosted runners (BLOCKED if any, RISK-06 B1),
 #     unreadable or malformed reads (UNKNOWN), and two ATTEST rows that GitHub cannot show:
-#     cloud identity (OIDC) trust (RISK-06 B5) and agent-container isolation (RISK-06 Part A).
+#     cloud identity (OIDC) trust (RISK-06 B7) and agent-container isolation (RISK-06 Part A).
 #     RDY rows never set the non-compliant or unsupported state and never change the exit code.
 #   - After the report, two summary lines: "CONFIGURATION COMPLIANCE: " followed by COMPLIANT
 #     (exit 0), NON-COMPLIANT (exit 2), COMPLIANT EXCEPT UNSUPPORTED ROWS (NOT A PASS) (exit 3)
 #     or NOT EVALUATED (dry run); and "IMPLEMENTATION READINESS: NOT ESTABLISHED", always.
 #     An aborted run (exit 1) prints neither. Under --apply the final --verify re-check
 #     prints the summary.
-##   bash docs/governance/apply-phase0.sh --verify --tag-admin-role-id N
-#       N (digits only) is the numeric ID of the "Repository admin" role, as read by the
-#       administrator from the UI. Without it, any non-empty tag bypass list makes --verify
-#       exit 3 ("needs UI evidence: confirm only Repository admin"). With it, the P0-2 row is
-#       OK only if every bypass entry has actor_id N.
 #
 # Guarantees:
 #   - Checks the authenticated account, the repository's immutable ID, its name,
@@ -37,10 +47,15 @@
 #     that holds an admin credential could bypass them. The real control is that agent
 #     and CI environments never hold an admin credential (RISK-06 A2/A5).
 #   - Idempotent. It reads current settings first and changes only what is missing.
-#   - Never weakens. A ruleset is rewritten only from its freshly read detail, with every
-#     existing parameter kept (required_reviewers included). Both desired rulesets are built
-#     and checked by assert_no_weakening BEFORE the first write, so a refusal can never leave
-#     the run half-applied.
+#   - Never weakens. A ruleset is rewritten only from its freshly read detail, and
+#     assert_no_weakening refuses any desired state that is weaker than the existing one.
+#     Every existing parameter is kept (required_reviewers included), except that the
+#     builders EMPTY bypass_actors and conditions.ref_name.exclude: that is a tightening,
+#     not a preservation. Both desired rulesets are built and checked by
+#     assert_no_weakening BEFORE the first write, so a refusal can never leave the run
+#     half-applied.
+#   - Do not edit these settings in the UI while the script runs; a ruleset write is based
+#     on an earlier read and would overwrite a concurrent change.
 #   - It never deletes rulesets, branches, tags, classic branch protection, secrets or
 #     runners. Other rulesets are left untouched.
 #   - Never prints credentials. It does not call `gh auth token` or `gh auth status`,
@@ -49,9 +64,21 @@
 #     list is only ever narrowed (RepositoryRole entries kept, all other kinds dropped).
 #     If release tagging needs the "Repository admin" role, add it in the UI (MANUAL P0-2).
 #   - Exit 3 from --verify is NOT a PASS: each UNSUPPORTED row needs UI evidence.
-#   - P0-5 fails closed: OK only when .github/CODEOWNERS and the proposal are both files with
-#     40-hex SHAs, the SHAs are equal and codeowners/errors is an object with an empty errors
-#     array. Anything else is REVIEW (a 404 on .github/CODEOWNERS is MANUAL), non-compliant.
+#   - P0-4 requires GitHub-owned actions only (selected list: github_owned_allowed true,
+#     verified_allowed false, no patterns). This is STRICTER than github-governance P0-4.
+#     Approving a third-party action pattern later needs a reviewed change to this script.
+#   - P0-5 fails closed and reads everything at ONE resolved commit, never by branch name.
+#     It resolves the default branch to MAIN_SHA (branches/main, .commit.sha, 40 lower-case
+#     hex), reads git/trees/MAIN_SHA?recursive=1 (truncated must be false) and
+#     codeowners/errors?ref=MAIN_SHA, and uses no contents API. No .github/CODEOWNERS entry
+#     is MANUAL. OK needs both tree entries (.github/CODEOWNERS and
+#     docs/governance/CODEOWNERS.proposed) to be unique blobs, mode 100644, and their blob
+#     SHAs to equal each other AND the pinned EXPECTED_CODEOWNERS_BLOB, and the errors
+#     response to be exactly one JSON object with an explicit empty errors array. Anything
+#     else is REVIEW, non-compliant. Every JSON check on these paths accepts exactly one value.
+#   - LOCKSTEP RULE: any change to docs/governance/CODEOWNERS.proposed updates
+#     .github/CODEOWNERS and EXPECTED_CODEOWNERS_BLOB in the same reviewed PR. The test
+#     harness enforces that the pin equals `git hash-object` of the proposal.
 #   - Does not push commits. P0-5 (CODEOWNERS commit) and P0-8 (direct-push refusal)
 #     are manual human steps, printed at the end.
 #
@@ -76,6 +103,9 @@ readonly DEFAULT_BRANCH="main"
 readonly MAIN_RULESET="aegis-main-phase0"
 readonly TAG_RULESET="aegis-tags-v-phase0"
 readonly API_VERSION="2022-11-28"
+# P0-5 pin: git blob SHA of docs/governance/CODEOWNERS.proposed. Update it in lockstep with the
+# proposal and .github/CODEOWNERS in one reviewed PR (see the header).
+readonly EXPECTED_CODEOWNERS_BLOB="3c27bf0acd12081528efefa631b57565db941bc3"
 export GH_HOST="github.com"     # never follow GH_HOST or a GH_REPO from the environment
 unset GH_REPO || true
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
@@ -333,65 +363,94 @@ readback_pinning() {
 }
 
 # --- GOV-04 helpers -----------------------------------------------------------
-# nn_count BODY -> prints total_count and returns 0 only if BODY is a JSON object whose
-# total_count is a non-negative integer. Anything else returns 1.
+# nn_count BODY KEY -> prints total_count and returns 0 only if BODY is exactly one JSON object whose
+# total_count is an integer of at most 9 digits, whose KEY member is an array no longer than
+# total_count (so empty when total_count is 0). Anything else returns 1.
 nn_count() {
   local n
-  n="$(jq -er 'if type=="object" and (.total_count|type)=="number" and .total_count>=0 and .total_count==(.total_count|floor)
-               then (.total_count|tostring) else empty end' <<<"$1" 2>/dev/null)" || return 1
-  [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  n="$(jq -s -er --arg k "$2" '
+    .[0] as $o
+    | if length==1 and ($o|type)=="object" and ($o.total_count|type)=="number"
+         and $o.total_count>=0 and $o.total_count<=999999999 and $o.total_count==($o.total_count|floor)
+         and ($o[$k]|type)=="array" and ($o[$k]|length)<=$o.total_count
+      then ($o.total_count|floor|tostring) else empty end' <<<"$1" 2>/dev/null)" || return 1
+  [[ "$n" =~ ^[0-9]{1,9}$ ]] || return 1
   printf '%s' "$n"
+}
+
+# count_read ENDPOINT KEY : shared by the flat secret and runner reads.
+# Sets COUNT_RC to 0 (COUNT_N set), 1 (not readable) or 2 (malformed).
+COUNT_N=""; COUNT_RC=0
+count_read() {
+  local rc=0 body
+  COUNT_N=""; COUNT_RC=0
+  body="$(api_get "${R}/$1")" || rc=$?
+  if [[ $rc -ne 0 ]]; then COUNT_RC=1; return 0; fi
+  if ! COUNT_N="$(nn_count "$body" "$2")"; then COUNT_RC=2; COUNT_N=""; fi
+  return 0
 }
 
 # Readiness rows (RDY). Counts only; never names or values. They never touch NONCOMPLIANT or UNSUPPORTED.
 readiness_rows() {
   local rc body n
   # Repository Actions secrets
-  rc=0; body="$(api_get "${R}/actions/secrets")" || rc=$?
-  if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "repository Actions secrets: not readable"
-  elif ! n="$(nn_count "$body")"; then row RDY UNKNOWN "repository Actions secrets: malformed response"
-  elif [[ "$n" == "0" ]]; then row RDY CLEAR "repository Actions secrets: 0"
-  else row RDY ATTENTION "repository Actions secrets: ${n}; secrets must not exist for agent-reachable workflows (RISK-06 B3)"; fi
+  count_read actions/secrets secrets
+  if [[ $COUNT_RC -eq 1 ]]; then row RDY UNKNOWN "repository Actions secrets: not readable"
+  elif [[ $COUNT_RC -eq 2 ]]; then row RDY UNKNOWN "repository Actions secrets: malformed response"
+  elif [[ "$COUNT_N" == "0" ]]; then row RDY CLEAR "repository Actions secrets: 0"
+  else row RDY ATTENTION "repository Actions secrets: ${COUNT_N}; secrets must not exist for agent-reachable workflows (RISK-06 B4)"; fi
 
   # Environment secrets
-  local envs total len names name i bad=0 sum=0 read_n=0 k
+  local envs total len names name bad=0 sum=0 read_n=0 k
   rc=0; envs="$(api_get "${R}/environments?per_page=100")" || rc=$?
   if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "environment secrets: environment list not readable"
-  elif ! total="$(nn_count "$envs")" ||
-       ! jq -e '(.environments|type)=="array" and all(.environments[]; type=="object" and (.name|type)=="string" and (.name|length)>0)' <<<"$envs" >/dev/null 2>&1; then
+  elif ! total="$(nn_count "$envs" environments)" ||
+       ! jq -s -e 'length==1 and (.[0].environments | all(.[]; type=="object" and (.name|type)=="string"
+            and (.name|length)>0 and .name!="." and .name!=".."))' <<<"$envs" >/dev/null 2>&1; then
     row RDY UNKNOWN "environment secrets: malformed environment list"
   else
-    len="$(jq -r '.environments|length' <<<"$envs")"
+    len="$(jq -s -r '.[0].environments|length' <<<"$envs")"
     if [[ "$total" -gt "$len" ]]; then
       row RDY UNKNOWN "environment secrets: list incomplete (${len} of ${total} environments returned)"
     elif [[ "$len" -eq 0 ]]; then
       row RDY CLEAR "environment secrets: no environments"
     else
-      mapfile -t names < <(jq -r '.environments[].name | @uri' <<<"$envs")
-      for name in "${names[@]}"; do
-        rc=0; body="$(api_get "${R}/environments/${name}/secrets")" || rc=$?
-        if [[ $rc -ne 0 ]] || ! n="$(nn_count "$body")"; then bad=$((bad+1)); else sum=$((sum+n)); read_n=$((read_n+1)); fi
-      done
-      k="$len"
-      if [[ $sum -gt 0 ]]; then
-        row RDY ATTENTION "environment secrets: ${sum} across ${read_n} readable environment(s); secrets must not exist for agent-reachable workflows (RISK-06 B3)"
-      fi
-      if [[ $bad -gt 0 ]]; then
-        row RDY UNKNOWN "environment secrets: ${bad} of ${k} environment(s) not readable or malformed"
-      elif [[ $sum -eq 0 ]]; then
-        row RDY CLEAR "environment secrets: 0 across ${k} environment(s)"
+      mapfile -t names < <(jq -s -r '.[0].environments[].name | @uri' <<<"$envs")
+      if [[ ${#names[@]} -ne $len ]]; then
+        row RDY UNKNOWN "environment secrets: environment names could not all be read"
+      else
+        for name in "${names[@]}"; do
+          rc=0; body="$(api_get "${R}/environments/${name}/secrets")" || rc=$?
+          if [[ $rc -ne 0 ]] || ! n="$(nn_count "$body" secrets)"; then bad=$((bad+1)); else sum=$((sum+n)); read_n=$((read_n+1)); fi
+        done
+        k="$len"
+        if [[ $sum -gt 0 ]]; then
+          row RDY ATTENTION "environment secrets: ${sum} across ${read_n} readable environment(s); secrets must not exist for agent-reachable workflows (RISK-06 B4)"
+        fi
+        if [[ $bad -gt 0 ]]; then
+          row RDY UNKNOWN "environment secrets: ${bad} of ${k} environment(s) not readable or malformed"
+        elif [[ $sum -eq 0 && $read_n -eq $len ]]; then
+          row RDY CLEAR "environment secrets: 0 across ${k} environment(s)"
+        fi
       fi
     fi
   fi
 
-  # Self-hosted runners
-  rc=0; body="$(api_get "${R}/actions/runners")" || rc=$?
-  if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "self-hosted runners: not readable"
-  elif ! n="$(nn_count "$body")"; then row RDY UNKNOWN "self-hosted runners: malformed response"
-  elif [[ "$n" == "0" ]]; then row RDY CLEAR "self-hosted runners: 0"
-  else row RDY BLOCKED "self-hosted runners: ${n}; agent-reachable workflows must not run on self-hosted runners (RISK-06 B1)"; fi
+  # Dependabot secrets
+  count_read dependabot/secrets secrets
+  if [[ $COUNT_RC -eq 1 ]]; then row RDY UNKNOWN "Dependabot secrets: not readable"
+  elif [[ $COUNT_RC -eq 2 ]]; then row RDY UNKNOWN "Dependabot secrets: malformed response"
+  elif [[ "$COUNT_N" == "0" ]]; then row RDY CLEAR "Dependabot secrets: 0"
+  else row RDY ATTENTION "Dependabot secrets: ${COUNT_N}; secrets must not exist for agent-reachable workflows (RISK-06 B4)"; fi
 
-  row RDY ATTEST "cloud identity (OIDC) trust cannot be verified from GitHub; owner must attest that no cloud trust policy accepts this repository (RISK-06 B5)"
+  # Self-hosted runners
+  count_read actions/runners runners
+  if [[ $COUNT_RC -eq 1 ]]; then row RDY UNKNOWN "self-hosted runners: not readable"
+  elif [[ $COUNT_RC -eq 2 ]]; then row RDY UNKNOWN "self-hosted runners: malformed response"
+  elif [[ "$COUNT_N" == "0" ]]; then row RDY CLEAR "self-hosted runners: 0"
+  else row RDY BLOCKED "self-hosted runners: ${COUNT_N}; agent-reachable workflows must not run on self-hosted runners (RISK-06 B1)"; fi
+
+  row RDY ATTEST "cloud identity (OIDC) trust cannot be verified from GitHub; owner must attest that no cloud trust policy accepts this repository (RISK-06 B7)"
   row RDY ATTEST "RISK-06 Part A: agent-container isolation cannot be verified from GitHub; owner must attest it"
 }
 
@@ -403,9 +462,16 @@ print_summary() {
   say "Exit status reflects configuration compliance only; it does not establish RISK-06 or A02 readiness."
 }
 
-# file_sha JSON -> prints .sha and returns 0 only for an object with .type=="file" and a 40-hex lower-case .sha.
-file_sha() {
-  jq -er 'if type=="object" and .type=="file" and (.sha|type)=="string" and (.sha|test("\\A[0-9a-f]{40}\\z")) then .sha else empty end' <<<"$1" 2>/dev/null
+# tree_entry TREEJSON PATH -> prints the blob SHA. Returns 0 for exactly one entry that is a regular
+# blob (type blob, mode 100644) with a 40-hex lower-case sha; 1 if there is no entry at PATH; 2 otherwise.
+tree_entry() {
+  local n sha
+  n="$(jq -r --arg p "$2" '[.tree[] | select(type=="object" and .path==$p)] | length' <<<"$1" 2>/dev/null)" || return 2
+  [[ "$n" == "0" ]] && return 1
+  [[ "$n" == "1" ]] || return 2
+  sha="$(jq -er --arg p "$2" '[.tree[] | select(type=="object" and .path==$p)][0]
+    | select(.type=="blob" and .mode=="100644" and (.sha|type)=="string" and (.sha|test("\\A[0-9a-f]{40}\\z"))) | .sha' <<<"$1" 2>/dev/null)" || return 2
+  printf '%s' "$sha"
 }
 
 # Sourcing (tests) stops here: functions only, no flow.
@@ -505,7 +571,7 @@ if [[ -n "$TAG_ID" ]]; then
   EXISTING_TAG="$(api_get "${R}/rulesets/${TAG_ID}")" || die "ruleset ${TAG_ID} exists but its detail cannot be read; not guessing"
   jq -e 'type=="object" and ((.rules|type)=="array")' <<<"$EXISTING_TAG" >/dev/null 2>&1 || die "ruleset ${TAG_ID} detail is malformed"
 fi
-# Desired: merge with the existing ruleset of the same name. Every existing parameter is kept.
+# Desired: merge with the existing ruleset of the same name. Existing parameters are kept; bypass_actors and exclude are emptied (a tightening).
 DESIRED_MAIN="$(build_desired_main "$EXISTING_MAIN")"
 DESIRED_TAG="$(build_desired_tag "$EXISTING_TAG")"
 if [[ "$MODE" != "verify" ]]; then
@@ -686,30 +752,48 @@ esac
 
 # 9. CODEOWNERS (P0-5) and code-owner review (P0-6): not changed by this script
 say "-- P0-5 / P0-6"
-rc=0; CO="$(api_get "${R}/contents/.github/CODEOWNERS?ref=${DEFAULT_BRANCH}")" || rc=$?
-if [[ $rc -eq 4 ]]; then
-  row P0-5 MANUAL "no .github/CODEOWNERS on main: copy docs/governance/CODEOWNERS.proposed in a human-authored PR"
-  NONCOMPLIANT=1
-elif [[ $rc -ne 0 ]]; then
-  row P0-5 REVIEW ".github/CODEOWNERS on main not readable (read class ${rc}); human review needed"; NONCOMPLIANT=1
+P05_WHY=(); P05_MANUAL=0
+rc=0; BRJ="$(api_get "${R}/branches/${DEFAULT_BRANCH}")" || rc=$?
+MAIN_SHA=""
+if [[ $rc -ne 0 ]]; then P05_WHY+=("default branch not readable (read class ${rc})")
 else
-  P05_WHY=()
-  CO_SHA=""; PROP_SHA=""
-  CO_SHA="$(file_sha "$CO")" || { CO_SHA=""; P05_WHY+=("CODEOWNERS is not a file with a 40-hex SHA"); }
-  rc=0; PROP="$(api_get "${R}/contents/docs/governance/CODEOWNERS.proposed?ref=${DEFAULT_BRANCH}")" || rc=$?
-  if [[ $rc -ne 0 ]]; then P05_WHY+=("proposal not readable (read class ${rc})")
-  else PROP_SHA="$(file_sha "$PROP")" || { PROP_SHA=""; P05_WHY+=("proposal is not a file with a 40-hex SHA"); }; fi
-  if [[ -n "$CO_SHA" && -n "$PROP_SHA" && "$CO_SHA" != "$PROP_SHA" ]]; then P05_WHY+=("CODEOWNERS differs from the proposal"); fi
-  rc=0; ERRJ="$(api_get "${R}/codeowners/errors?ref=${DEFAULT_BRANCH}")" || rc=$?
-  if [[ $rc -ne 0 ]]; then P05_WHY+=("syntax check not readable (read class ${rc})")
-  elif ! jq -e 'type=="object" and has("errors") and (.errors|type)=="array" and (.errors|length)==0' <<<"$ERRJ" >/dev/null 2>&1; then
-    P05_WHY+=("syntax check did not return an empty errors array")
-  fi
-  if [[ ${#P05_WHY[@]} -eq 0 ]]; then row P0-5 OK ".github/CODEOWNERS on main matches the proposal; syntax errors: 0"
+  MAIN_SHA="$(jq -s -er 'if length==1 and (.[0]|type)=="object" and (.[0].commit|type)=="object"
+      and (.[0].commit.sha|type)=="string" and (.[0].commit.sha|test("\\A[0-9a-f]{40}\\z")) then .[0].commit.sha else empty end' <<<"$BRJ" 2>/dev/null)" ||
+    { MAIN_SHA=""; P05_WHY+=("default branch did not resolve to one 40-hex commit SHA"); }
+fi
+if [[ -n "$MAIN_SHA" ]]; then
+  rc=0; TREEJ="$(api_get "${R}/git/trees/${MAIN_SHA}?recursive=1")" || rc=$?
+  if [[ $rc -ne 0 ]]; then P05_WHY+=("git tree not readable (read class ${rc})")
+  elif ! jq -s -e 'length==1 and (.[0]|type)=="object" and .[0].truncated==false and (.[0].tree|type)=="array"' <<<"$TREEJ" >/dev/null 2>&1; then
+    P05_WHY+=("git tree is malformed or truncated")
   else
-    P05_JOINED="$(IFS=';'; printf '%s' "${P05_WHY[*]}")"
-    row P0-5 REVIEW ".github/CODEOWNERS on main: ${P05_JOINED}; human review needed"; NONCOMPLIANT=1
+    TREEJ="$(jq -c -s '.[0]' <<<"$TREEJ")"
+    CO_SHA=""; PROP_SHA=""
+    rc=0; CO_SHA="$(tree_entry "$TREEJ" ".github/CODEOWNERS")" || rc=$?
+    if [[ $rc -eq 1 ]]; then P05_MANUAL=1; CO_SHA=""
+    elif [[ $rc -ne 0 ]]; then CO_SHA=""; P05_WHY+=(".github/CODEOWNERS is not exactly one regular file (blob, 100644) with a 40-hex SHA"); fi
+    if [[ $P05_MANUAL -eq 0 ]]; then
+      rc=0; PROP_SHA="$(tree_entry "$TREEJ" "docs/governance/CODEOWNERS.proposed")" || rc=$?
+      if [[ $rc -ne 0 ]]; then PROP_SHA=""; P05_WHY+=("proposal is not exactly one regular file (blob, 100644) with a 40-hex SHA"); fi
+      if [[ -n "$CO_SHA" && -n "$PROP_SHA" && "$CO_SHA" != "$PROP_SHA" ]]; then P05_WHY+=("CODEOWNERS differs from the proposal"); fi
+      if [[ -n "$CO_SHA" && "$CO_SHA" != "$EXPECTED_CODEOWNERS_BLOB" ]]; then P05_WHY+=("CODEOWNERS is not the pinned baseline"); fi
+      if [[ -n "$PROP_SHA" && "$PROP_SHA" != "$EXPECTED_CODEOWNERS_BLOB" ]]; then P05_WHY+=("proposal is not the pinned baseline"); fi
+      rc=0; ERRJ="$(api_get "${R}/codeowners/errors?ref=${MAIN_SHA}")" || rc=$?
+      if [[ $rc -ne 0 ]]; then P05_WHY+=("syntax check not readable (read class ${rc})")
+      elif ! jq -s -e 'length==1 and (.[0]|type)=="object" and (.[0]|has("errors")) and (.[0].errors|type)=="array" and (.[0].errors|length)==0' <<<"$ERRJ" >/dev/null 2>&1; then
+        P05_WHY+=("syntax check did not return exactly one object with an empty errors array")
+      fi
+    fi
   fi
+fi
+if [[ $P05_MANUAL -eq 1 ]]; then
+  row P0-5 MANUAL "no .github/CODEOWNERS on ${DEFAULT_BRANCH} at ${MAIN_SHA:0:12}: copy docs/governance/CODEOWNERS.proposed in a human-authored PR"
+  NONCOMPLIANT=1
+elif [[ ${#P05_WHY[@]} -eq 0 ]]; then
+  row P0-5 OK ".github/CODEOWNERS and the proposal both match the pinned baseline at ${MAIN_SHA:0:12}; syntax errors: 0"
+else
+  P05_JOINED="$(IFS=';'; printf '%s' "${P05_WHY[*]}")"
+  row P0-5 REVIEW ".github/CODEOWNERS on ${DEFAULT_BRANCH}: ${P05_JOINED}; human review needed"; NONCOMPLIANT=1
 fi
 row P0-6 DEFERRED "Require review from Code Owners stays OFF while §2a applies (D-A); not changed"
 
@@ -721,7 +805,9 @@ cat <<'EOF'
 
 Manual steps (human only; this script never pushes):
   P0-5  Open a PR that copies docs/governance/CODEOWNERS.proposed to .github/CODEOWNERS,
-        authored and merged by the administrator. Record the merge SHA.
+        authored and merged by the administrator. Any later change to the proposal updates
+        .github/CODEOWNERS and EXPECTED_CODEOWNERS_BLOB in the same reviewed PR.
+        Record the merge SHA.
   P0-8  GATE (c): from a scratch clone, try to push a throwaway commit straight to main:
           git switch -c p0-8-probe origin/main
           git commit --allow-empty -m "P0-8 probe: must be refused"
