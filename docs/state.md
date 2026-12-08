@@ -363,21 +363,25 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 - **Delegated review:** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
 - **GOV-03 (fail-closed CODEOWNERS check):** P0-5 is OK only when both contents responses are file objects with matching 40-hex SHAs, and `codeowners/errors` returns an object with an explicit, empty `errors` array. Any missing, malformed, null or unexpected response is non-compliant. Regression tests were committed first and failed (171d230), then the fix (fc0a714).
 - **GOV-04 (compliance separate from readiness):** the runbook now reports readiness rows (`RDY`) for:
-  - repository Actions secrets and environment secrets (counts only; values and names are never fetched or printed);
+  - repository Actions secrets and environment secrets (counts only; secret values are never fetched, and secret and environment names are never printed or stored);
   - self-hosted runners;
   - unreadable or malformed inventory;
   - attestation rows for cloud identity trust and RISK-06 Part A.
 
   It prints `CONFIGURATION COMPLIANCE` and `IMPLEMENTATION READINESS: NOT ESTABLISHED` as separate lines. **A compliant `--verify` (exit 0) does not establish RISK-06 or A02 readiness.** The exit-code contract is unchanged.
 - **Live read-only dry run (2026-12-08, through a shim that refuses every `gh` write):** Phase 0 is still **not applied**. The secrets, environments and runners inventory is not readable from the agent session, and is reported as UNKNOWN, not CLEAR.
-- **Decisions recorded in the A02 brief §3** (delegated architect, 2026-12-08):
-  - TypeScript 5.9.3, the only version that satisfies the published peer ranges. It needs an owner note because it is outside the 12-month maintenance rule.
-  - axe-core is approved for development and testing only (MPL-2.0).
-  - PostgreSQL 18.7, pinned by digest.
-  - Keycloak has four roles. 26.3.5 is the production compatibility reference; the local and CI runtime is a patched 26.x release; the upgrade target is in a private assessment.
-  - gitleaks 8.30.1, checksum-verified.
+- **Recorded deviations, for owner ratification (review-lead M4):** the delivery lead ran the runbook from the agent session in dry-run mode against live GitHub, authenticated, on 2026-12-07 and on 2026-12-08, through a shim that refuses every `gh` write. Each run made many GET requests, including the secrets, environments and runners list endpoints (counts only; nothing was printed beyond counts). The delivery lead also made the read-only REST queries behind the GOV-02 merge record. These depart from CLAUDE.md "No live services" and from the runbook's "run by the administrator, never by an agent". **Effect:** no write and no setting change. From now on, live runbook runs are left to the administrator.
+- **Directions recorded in the A02 brief §3** (from the 2026-12-08 instruction relaying the delegated architect's review). Items that §3's rules or earlier owner decisions reserve to the owner are marked **pending owner confirmation** (brief §7 item 9). GOV-02 is not in force, and even under GOV-02 dependency approvals stay with the owner (R4).
+  - **TypeScript 5.9.3:** verified. It is the only version that satisfies the published peer ranges. **It needs an owner exception to the 12-month maintenance rule.**
+  - **axe-core:** directed for development and testing only. **The MPL-2.0 licence exception needs owner confirmation.**
+  - **PostgreSQL 18.7:** verified, within D1, pinned by digest.
+  - **Keycloak:** 26.3.5 remains the production compatibility reference. The local and CI runtime is one current supported 26.x release pinned by digest. **This amends the owner's 2026-12-07 decision 3 and needs owner confirmation.**
+  - **gitleaks 8.30.1:** verified against the official checksums.
 
-  Production-specific security findings and the agent-environment findings were given to the owner outside the repository.
+  The Keycloak version review and the agent-environment findings were given to the owner outside the repository.
+- **Corrections to earlier entries:**
+  - **Erratum (review-lead M7)** to the 2026-12-05 entry "PR #42 and PR #43 merged by a human": that wording is not verifiable. The verifiable record is in GOV-02 (merged server-side under the gypsy5oul account; the client states the merges were performed through ChatGPT's GitHub integration under explicit client delegation; the credential type is not established).
+  - **Correction (review-lead M8)** to the 2026-12-07 operating-model entry: GOV-02's adoption steps are those in its §4. They are the owner's merge of GOV-02, recording the R7 identity, and the human-authored amendments to CLAUDE.md, github-governance §5 and §2a, RISK-06 A6 and this file. The earlier entry listed only some of them.
 - **Checks:**
   - ShellCheck **not executed**: it is not installed, and no approved source was used to install it. This is a static-analysis gap for both scripts.
   - No dependency was installed. No GitHub setting was changed. `--apply` was not run.
