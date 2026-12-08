@@ -384,6 +384,12 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 - **Corrections to earlier entries:**
   - **Erratum (review-lead M7)** to the 2026-12-05 entry "PR #42 and PR #43 merged by a human": that wording is not verifiable. The verifiable record is in GOV-02 (merged server-side under the gypsy5oul account; the client states the merges were performed through ChatGPT's GitHub integration under explicit client delegation; the credential type is not established).
   - **Correction (review-lead M8)** to the 2026-12-07 operating-model entry: GOV-02's adoption steps are those in its §4. They are the owner's merge of GOV-02, recording the R7 identity, and the human-authored amendments to CLAUDE.md, github-governance §5 and §2a, RISK-06 A6 and this file. The earlier entry listed only some of them.
+- **Reviews of PR #46 (2026-12-08).** Each verdict names its revision; details are in docs/evidence/GOV-02-PR46.md.
+  - security-lead, GOV-03/04 at `fc0a714`: ACCEPTABLE (static review only), with Medium F1 and F2. Fixed at `eea38dc`.
+  - review-lead, complete PR at `895d7af`: NOT ACCEPTABLE (H1, H2, M1–M8). Fixed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`.
+  - review-lead re-review at `3a92030`: NOT ACCEPTABLE. There was no Critical or High finding, and the code candidate looks sound. The documentation and evidence findings M-a to M-d were fixed in `eedd8a4` and the following commit.
+  - **security-lead re-review of the runbook at `eea38dc`: ACCEPTABLE.** `--apply` is cleared, as a review input only, for the script exactly as at `eea38dc` and under the preconditions in the evidence file. Whether and when to apply is the owner's decision.
+  - Open Low items are listed in the evidence file.
 - **Checks:**
   - ShellCheck **not executed**: it is not installed, and no approved source was used to install it. This is a static-analysis gap for both scripts.
   - No dependency was installed. No GitHub setting was changed. `--apply` was not run.

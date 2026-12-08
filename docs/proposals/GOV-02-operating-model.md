@@ -162,4 +162,4 @@ The repository rulesets do not change in either direction.
 - It checks the account and the repository's immutable ID before anything else.
 - P0-5 (the CODEOWNERS commit) and P0-8 (the direct-push refusal) stay manual human steps.
 - It is agent-generated, so the administrator reviews it before using `--apply` (docs/security.md "Review third-party scripts … before execution").
-- The "enable or tighten only" guarantee depends on the hardening revision passing its test harness and a repeat security review. Until then, use only the dry run.
+- The "enable or tighten only" guarantee depends on the hardening revision passing its test harness and a repeat security review. Both happened at `eea38dc`: the harness reported `passed=977 failed=0`, and security-lead found it ACCEPTABLE (2026-12-08). security-lead's input is that `--apply` may be used **only with the script exactly as at `eea38dc`** and only under the preconditions in docs/evidence/GOV-02-PR46.md. Whether and when to apply is the owner's decision. With any other script revision, use only the dry run.

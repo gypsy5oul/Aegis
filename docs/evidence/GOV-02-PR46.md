@@ -78,11 +78,41 @@ None was run after 2026-12-08's dry run. |
 | security-lead (GOV-03/GOV-04) | `fc0a714` | ACCEPTABLE, static review only. Medium F1 (symlink) and F2 (self-referential baseline); Low F3–F9. All addressed at `eea38dc`. |
 | review-lead (complete PR) | `895d7af` | NOT ACCEPTABLE: H1, H2, M1–M8, L1–L9. Addressed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`; L9 is pre-existing and left as is. |
 | review-lead (complete PR, re-review) | `3a92030` | NOT ACCEPTABLE, no Critical or High. The code candidate `eea38dc` looks sound. Medium M-a to M-d and Low L-1 to L-8 are documentation and evidence findings, addressed in the following commit except L-7 and L-8 (listed below). |
-| security-lead (runbook re-review and `--apply` clearance) | `eea38dc` | **Pending.** Until it is recorded, the administrator uses only the dry run (GOV-02 §6). |
+| security-lead (runbook re-review and `--apply` clearance) | `eea38dc` | **ACCEPTABLE.** No Critical, High or Medium. F1, F2, F4, F5, F6 and M1 are confirmed resolved, and M6 is acceptable. Five Low findings: N1–N4 are listed below, and N5 (this table) is fixed. **`--apply` is cleared, as a review input only, for the script exactly as at `eea38dc`, under the preconditions below.** |
+
+## `--apply` preconditions (security-lead, 2026-12-08, script at `eea38dc`)
+
+The script's blob at `eea38dc` is `abe2479866d650bb8b596718132d93d3069e16ee`. No file under `docs/governance/` changed after `eea38dc` (`git diff eea38dc HEAD -- docs/governance/` is empty at the time of recording). Whether and when to apply is the owner's decision.
+
+1. **Script revision.** Run it from a clean checkout where `git diff --quiet eea38dc -- docs/governance/apply-phase0.sh` succeeds. Record the commit and the script's blob SHA.
+2. **Who and where.**
+   - The administrator runs it by hand, in their own interactive terminal, authenticated as the repository owner, outside any agent session or container. The script's guards prevent accidents; they are not a security boundary.
+   - Nobody edits these settings in the UI while it runs.
+3. **Dry run first, immediately before, in the same environment.** It must show:
+   - the expected account and repository ID, with no ABORT or refusal;
+   - an "other rulesets left untouched" list that the administrator recognises;
+   - only the expected WOULD lines:
+     - create or update the two Phase 0 rulesets, each with an empty bypass list and an empty exclude list;
+     - enable secret scanning and push protection;
+     - vulnerability alerts and private vulnerability reporting;
+     - auto-merge off;
+     - the Actions permissions, selected-actions, workflow-token and fork-approval settings;
+   - no DELETE;
+   - no P0-4 REVIEW or UNKNOWN row.
+4. **Workflows.** No workflow on `main` may depend on an action that is not owned by GitHub; the new policy would block it.
+5. **Reading the result.**
+   - The re-check exits 2 while P0-5 is MANUAL or REVIEW. P0-5 can be OK only after this PR and the CODEOWNERS PR are merged, with blob `3c27bf0acd12081528efefa631b57565db941bc3`.
+   - Exit 3 means UNSUPPORTED rows, and each needs UI evidence.
+   - **Neither exit 2 nor exit 3 is a pass.** The P0-8 push probe stays a manual step.
+6. **Stop conditions.** If anything outside point 3 appears, stop and escalate. Keep saved dry-run output private.
 
 ## Open Low items (not fixed in this PR)
 
 - **review-lead L-7:** the `--help` exit-code table does not say that `--apply` exits with the code of its final `--verify` re-check (behaviour in apply-phase0.sh, `apply` case).
+- **security-lead N1:** empty and whitespace-only response bodies are not tested. Reading the code, they fail closed.
+- **security-lead N2:** other files that look like CODEOWNERS (a different case or location) are not flagged. The impact is limited while code-owner review stays off (D-A).
+- **security-lead N3:** the pin is only as trusted as the script revision that runs it. This is covered by precondition 1.
+- **security-lead N4 (pre-existing):** a malformed 200 body on three read-backs during `--apply` aborts the run with exit 1 before the `--verify` re-check. Only tightening writes would have happened by then.
 - **review-lead L-8:** the harness still sets up one dead contents-API fixture. `hasnt` checks only stdout, so the canary-name checks v3, aa9 and ab2 do not check stderr (u2 does).
 
 ## Rollback
