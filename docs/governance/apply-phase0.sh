@@ -8,7 +8,21 @@
 #   bash docs/governance/apply-phase0.sh --apply     # apply missing settings, then re-run --verify
 #   bash docs/governance/apply-phase0.sh --verify    # read-only; exit 0 compliant,
 #                                                    #   2 non-compliant, 3 only UNSUPPORTED rows
-#   bash docs/governance/apply-phase0.sh --verify --tag-admin-role-id N
+#
+# Exit 0 means CONFIGURATION COMPLIANCE ONLY (the settings this script checks). It does NOT
+# establish RISK-06 or A02 implementation readiness. Readiness is reported separately:
+#   - RDY rows, status CLEAR, ATTENTION, BLOCKED, UNKNOWN or ATTEST, counts only (never names
+#     or values): repository Actions secrets (ATTENTION if any, RISK-06 B3), environment
+#     secrets (ATTENTION if any, RISK-06 B3), self-hosted runners (BLOCKED if any, RISK-06 B1),
+#     unreadable or malformed reads (UNKNOWN), and two ATTEST rows that GitHub cannot show:
+#     cloud identity (OIDC) trust (RISK-06 B5) and agent-container isolation (RISK-06 Part A).
+#     RDY rows never set the non-compliant or unsupported state and never change the exit code.
+#   - After the report, two summary lines: "CONFIGURATION COMPLIANCE: " followed by COMPLIANT
+#     (exit 0), NON-COMPLIANT (exit 2), COMPLIANT EXCEPT UNSUPPORTED ROWS (NOT A PASS) (exit 3)
+#     or NOT EVALUATED (dry run); and "IMPLEMENTATION READINESS: NOT ESTABLISHED", always.
+#     An aborted run (exit 1) prints neither. Under --apply the final --verify re-check
+#     prints the summary.
+##   bash docs/governance/apply-phase0.sh --verify --tag-admin-role-id N
 #       N (digits only) is the numeric ID of the "Repository admin" role, as read by the
 #       administrator from the UI. Without it, any non-empty tag bypass list makes --verify
 #       exit 3 ("needs UI evidence: confirm only Repository admin"). With it, the P0-2 row is
@@ -35,6 +49,9 @@
 #     list is only ever narrowed (RepositoryRole entries kept, all other kinds dropped).
 #     If release tagging needs the "Repository admin" role, add it in the UI (MANUAL P0-2).
 #   - Exit 3 from --verify is NOT a PASS: each UNSUPPORTED row needs UI evidence.
+#   - P0-5 fails closed: OK only when .github/CODEOWNERS and the proposal are both files with
+#     40-hex SHAs, the SHAs are equal and codeowners/errors is an object with an empty errors
+#     array. Anything else is REVIEW (a 404 on .github/CODEOWNERS is MANUAL), non-compliant.
 #   - Does not push commits. P0-5 (CODEOWNERS commit) and P0-8 (direct-push refusal)
 #     are manual human steps, printed at the end.
 #
@@ -315,6 +332,82 @@ readback_pinning() {
   fi
 }
 
+# --- GOV-04 helpers -----------------------------------------------------------
+# nn_count BODY -> prints total_count and returns 0 only if BODY is a JSON object whose
+# total_count is a non-negative integer. Anything else returns 1.
+nn_count() {
+  local n
+  n="$(jq -er 'if type=="object" and (.total_count|type)=="number" and .total_count>=0 and .total_count==(.total_count|floor)
+               then (.total_count|tostring) else empty end' <<<"$1" 2>/dev/null)" || return 1
+  [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$n"
+}
+
+# Readiness rows (RDY). Counts only; never names or values. They never touch NONCOMPLIANT or UNSUPPORTED.
+readiness_rows() {
+  local rc body n
+  # Repository Actions secrets
+  rc=0; body="$(api_get "${R}/actions/secrets")" || rc=$?
+  if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "repository Actions secrets: not readable"
+  elif ! n="$(nn_count "$body")"; then row RDY UNKNOWN "repository Actions secrets: malformed response"
+  elif [[ "$n" == "0" ]]; then row RDY CLEAR "repository Actions secrets: 0"
+  else row RDY ATTENTION "repository Actions secrets: ${n}; secrets must not exist for agent-reachable workflows (RISK-06 B3)"; fi
+
+  # Environment secrets
+  local envs total len names name i bad=0 sum=0 read_n=0 k
+  rc=0; envs="$(api_get "${R}/environments?per_page=100")" || rc=$?
+  if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "environment secrets: environment list not readable"
+  elif ! total="$(nn_count "$envs")" ||
+       ! jq -e '(.environments|type)=="array" and all(.environments[]; type=="object" and (.name|type)=="string" and (.name|length)>0)' <<<"$envs" >/dev/null 2>&1; then
+    row RDY UNKNOWN "environment secrets: malformed environment list"
+  else
+    len="$(jq -r '.environments|length' <<<"$envs")"
+    if [[ "$total" -gt "$len" ]]; then
+      row RDY UNKNOWN "environment secrets: list incomplete (${len} of ${total} environments returned)"
+    elif [[ "$len" -eq 0 ]]; then
+      row RDY CLEAR "environment secrets: no environments"
+    else
+      mapfile -t names < <(jq -r '.environments[].name | @uri' <<<"$envs")
+      for name in "${names[@]}"; do
+        rc=0; body="$(api_get "${R}/environments/${name}/secrets")" || rc=$?
+        if [[ $rc -ne 0 ]] || ! n="$(nn_count "$body")"; then bad=$((bad+1)); else sum=$((sum+n)); read_n=$((read_n+1)); fi
+      done
+      k="$len"
+      if [[ $sum -gt 0 ]]; then
+        row RDY ATTENTION "environment secrets: ${sum} across ${read_n} readable environment(s); secrets must not exist for agent-reachable workflows (RISK-06 B3)"
+      fi
+      if [[ $bad -gt 0 ]]; then
+        row RDY UNKNOWN "environment secrets: ${bad} of ${k} environment(s) not readable or malformed"
+      elif [[ $sum -eq 0 ]]; then
+        row RDY CLEAR "environment secrets: 0 across ${k} environment(s)"
+      fi
+    fi
+  fi
+
+  # Self-hosted runners
+  rc=0; body="$(api_get "${R}/actions/runners")" || rc=$?
+  if [[ $rc -ne 0 ]]; then row RDY UNKNOWN "self-hosted runners: not readable"
+  elif ! n="$(nn_count "$body")"; then row RDY UNKNOWN "self-hosted runners: malformed response"
+  elif [[ "$n" == "0" ]]; then row RDY CLEAR "self-hosted runners: 0"
+  else row RDY BLOCKED "self-hosted runners: ${n}; agent-reachable workflows must not run on self-hosted runners (RISK-06 B1)"; fi
+
+  row RDY ATTEST "cloud identity (OIDC) trust cannot be verified from GitHub; owner must attest that no cloud trust policy accepts this repository (RISK-06 B5)"
+  row RDY ATTEST "RISK-06 Part A: agent-container isolation cannot be verified from GitHub; owner must attest it"
+}
+
+# Summary lines, printed after the report. $1 = compliance state text.
+print_summary() {
+  say ""
+  say "CONFIGURATION COMPLIANCE: $1"
+  say "IMPLEMENTATION READINESS: NOT ESTABLISHED"
+  say "Exit status reflects configuration compliance only; it does not establish RISK-06 or A02 readiness."
+}
+
+# file_sha JSON -> prints .sha and returns 0 only for an object with .type=="file" and a 40-hex lower-case .sha.
+file_sha() {
+  jq -er 'if type=="object" and .type=="file" and (.sha|type)=="string" and (.sha|test("\\A[0-9a-f]{40}\\z")) then .sha else empty end' <<<"$1" 2>/dev/null
+}
+
 # Sourcing (tests) stops here: functions only, no flow.
 if [[ "$SELF" != "$0" ]]; then return 0; fi
 
@@ -578,7 +671,7 @@ fi
 
 # 8. Read-only inventory (counts only, never values) ------------------------
 say "-- inventory (read-only)"
-for ep in actions/secrets actions/variables actions/runners environments; do
+for ep in actions/variables environments; do
   rc=0; INV="$(api_get "${R}/${ep}")" || rc=$?
   if [[ $rc -eq 0 ]]; then n="$(jq -r '.total_count // "?"' <<<"$INV" 2>/dev/null || echo '?')"; else n="not readable"; fi
   row INV INFO "${ep}: ${n}"
@@ -594,20 +687,33 @@ esac
 # 9. CODEOWNERS (P0-5) and code-owner review (P0-6): not changed by this script
 say "-- P0-5 / P0-6"
 rc=0; CO="$(api_get "${R}/contents/.github/CODEOWNERS?ref=${DEFAULT_BRANCH}")" || rc=$?
-if [[ $rc -eq 0 ]]; then
-  CO_SHA="$(jq -r '.sha // "none"' <<<"$CO")"
-  rc=0; PROP="$(api_get "${R}/contents/docs/governance/CODEOWNERS.proposed?ref=${DEFAULT_BRANCH}")" || rc=$?
-  if [[ $rc -eq 0 ]]; then PROP_SHA="$(jq -r '.sha // "none2"' <<<"$PROP")"; else PROP_SHA="none2"; fi
-  rc=0; ERRJ="$(api_get "${R}/codeowners/errors?ref=${DEFAULT_BRANCH}")" || rc=$?
-  if [[ $rc -eq 0 ]]; then ERRS="$(jq -r '(.errors // []) | length' <<<"$ERRJ" 2>/dev/null || echo '?')"; else ERRS="?"; fi
-  SAME=no; [[ "$CO_SHA" == "$PROP_SHA" ]] && SAME=yes
-  if [[ "$ERRS" == "0" && "$SAME" == "yes" ]]; then row P0-5 OK ".github/CODEOWNERS on main matches the proposal; syntax errors: 0"
-  else row P0-5 REVIEW ".github/CODEOWNERS on main: matches proposal=${SAME}; syntax errors=${ERRS}; human review needed"; NONCOMPLIANT=1; fi
-else
+if [[ $rc -eq 4 ]]; then
   row P0-5 MANUAL "no .github/CODEOWNERS on main: copy docs/governance/CODEOWNERS.proposed in a human-authored PR"
   NONCOMPLIANT=1
+elif [[ $rc -ne 0 ]]; then
+  row P0-5 REVIEW ".github/CODEOWNERS on main not readable (read class ${rc}); human review needed"; NONCOMPLIANT=1
+else
+  P05_WHY=()
+  CO_SHA=""; PROP_SHA=""
+  CO_SHA="$(file_sha "$CO")" || { CO_SHA=""; P05_WHY+=("CODEOWNERS is not a file with a 40-hex SHA"); }
+  rc=0; PROP="$(api_get "${R}/contents/docs/governance/CODEOWNERS.proposed?ref=${DEFAULT_BRANCH}")" || rc=$?
+  if [[ $rc -ne 0 ]]; then P05_WHY+=("proposal not readable (read class ${rc})")
+  else PROP_SHA="$(file_sha "$PROP")" || { PROP_SHA=""; P05_WHY+=("proposal is not a file with a 40-hex SHA"); }; fi
+  if [[ -n "$CO_SHA" && -n "$PROP_SHA" && "$CO_SHA" != "$PROP_SHA" ]]; then P05_WHY+=("CODEOWNERS differs from the proposal"); fi
+  rc=0; ERRJ="$(api_get "${R}/codeowners/errors?ref=${DEFAULT_BRANCH}")" || rc=$?
+  if [[ $rc -ne 0 ]]; then P05_WHY+=("syntax check not readable (read class ${rc})")
+  elif ! jq -e 'type=="object" and has("errors") and (.errors|type)=="array" and (.errors|length)==0' <<<"$ERRJ" >/dev/null 2>&1; then
+    P05_WHY+=("syntax check did not return an empty errors array")
+  fi
+  if [[ ${#P05_WHY[@]} -eq 0 ]]; then row P0-5 OK ".github/CODEOWNERS on main matches the proposal; syntax errors: 0"
+  else
+    P05_JOINED="$(IFS=';'; printf '%s' "${P05_WHY[*]}")"
+    row P0-5 REVIEW ".github/CODEOWNERS on main: ${P05_JOINED}; human review needed"; NONCOMPLIANT=1
+  fi
 fi
 row P0-6 DEFERRED "Require review from Code Owners stays OFF while §2a applies (D-A); not changed"
+
+readiness_rows
 
 # Report --------------------------------------------------------------------
 print_report
@@ -633,14 +739,17 @@ case "$MODE" in
     vrc=0; "$BASH" "$SELF" --verify ${TAG_ADMIN_ROLE_ID:+--tag-admin-role-id "$TAG_ADMIN_ROLE_ID"} || vrc=$?
     exit "$vrc" ;;
   verify)
-    if [[ $NONCOMPLIANT -ne 0 ]]; then exit 2; fi
+    if [[ $NONCOMPLIANT -ne 0 ]]; then print_summary "NON-COMPLIANT"; exit 2; fi
     if [[ $UNSUPPORTED -ne 0 ]]; then
       say "Exit 3 is NOT a PASS: some settings are UNSUPPORTED on this account or plan."
       say "Each UNSUPPORTED row needs UI evidence (settings page record) before it can be accepted."
+      print_summary "COMPLIANT EXCEPT UNSUPPORTED ROWS (NOT A PASS)"
       exit 3
     fi
+    print_summary "COMPLIANT"
     exit 0 ;;
   *)
     if [[ $UNSUPPORTED -ne 0 ]]; then say "Some settings are UNSUPPORTED: a later --verify exits 3, which is NOT a PASS; each such row needs UI evidence."; fi
+    print_summary "NOT EVALUATED (dry run)"
     exit 0 ;;
 esac
