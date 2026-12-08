@@ -361,12 +361,14 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 ## 2026-12-08: delegated review of PR #46; GOV-03 and GOV-04 corrections (A02 not started)
 
 - **Delegated review:** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
-- **GOV-03 (fail-closed CODEOWNERS check):** P0-5 is OK only when both contents responses are file objects with matching 40-hex SHAs, and `codeowners/errors` returns an object with an explicit, empty `errors` array. Any missing, malformed, null or unexpected response is non-compliant. Regression tests were committed first and failed (171d230), then the fix (fc0a714).
+- **GOV-03 (fail-closed CODEOWNERS check):** P0-5 resolves `main` to one commit SHA and reads the git tree at that commit. It is OK only when `.github/CODEOWNERS` and `docs/governance/CODEOWNERS.proposed` are both regular blobs (mode 100644) with the same blob SHA, that SHA equals the reviewed pin `EXPECTED_CODEOWNERS_BLOB` in the runbook, and `codeowners/errors` at that commit returns exactly one object with an explicit, empty `errors` array. Any missing, malformed, null, multi-value or unexpected response is non-compliant: no CODEOWNERS entry gives MANUAL, anything else REVIEW. The proposal, the live file and the pin change together in one reviewed PR. Commits:
+  - red 171d230, green fc0a714;
+  - after review, red 6848d0f and green eea38dc.
 - **GOV-04 (compliance separate from readiness):** the runbook now reports readiness rows (`RDY`) for:
-  - repository Actions secrets and environment secrets (counts only; secret values are never fetched, and secret and environment names are never printed or stored);
-  - self-hosted runners;
+  - repository Actions, environment and Dependabot secrets (RISK-06 B4; counts only; secret values are never fetched, and secret and environment names are never printed or stored);
+  - self-hosted runners (RISK-06 B1);
   - unreadable or malformed inventory;
-  - attestation rows for cloud identity trust and RISK-06 Part A.
+  - attestation rows for cloud identity trust (RISK-06 B7) and RISK-06 Part A.
 
   It prints `CONFIGURATION COMPLIANCE` and `IMPLEMENTATION READINESS: NOT ESTABLISHED` as separate lines. **A compliant `--verify` (exit 0) does not establish RISK-06 or A02 readiness.** The exit-code contract is unchanged.
 - **Live read-only dry run (2026-12-08, through a shim that refuses every `gh` write):** Phase 0 is still **not applied**. The secrets, environments and runners inventory is not readable from the agent session, and is reported as UNKNOWN, not CLEAR.
