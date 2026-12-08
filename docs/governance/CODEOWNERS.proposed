@@ -1,8 +1,10 @@
-# PROPOSED CODEOWNERS for Aegis (F01). Draft only: GitHub does not read this path.
+# CODEOWNERS for Aegis (F01). This file is the reviewed source for .github/CODEOWNERS.
 #
 # Placement (github-governance.md P0-5): the repository administrator copies
 # this file to .github/CODEOWNERS in a human-authored commit, after review.
-# Agents draft; humans own the live file.
+# This file, .github/CODEOWNERS and the EXPECTED_CODEOWNERS_BLOB pin in
+# docs/governance/apply-phase0.sh change together, in one reviewed PR. Agents
+# draft; humans own the live file.
 #
 # Owner: the security owner. Interim holder: the repository administrator
 # (single-maintainer model, github-governance.md §2a). Replace the handle if

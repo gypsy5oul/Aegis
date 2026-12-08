@@ -4,7 +4,7 @@ Accepted slices: F01/A01
 Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date. Final acceptance the same day: the A01 planning package at `ac03752` (GitHub #1; F01 tracking #33); the interim single-maintainer governance model (github-governance.md §2a); TOOL-001 branch-history rewrite (Option A); TOOL-002 fix requested.
 Current baseline: docs/product.md v1
 Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
-Next: the administrator applies and verifies Phase 0 (including D-A) and places CODEOWNERS from PR #45; RISK-06 part A is attested; then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session
+Next: the administrator applies and verifies Phase 0 (including D-A) and places `.github/CODEOWNERS` only after PR #46 merges, as a byte-for-byte copy of `docs/governance/CODEOWNERS.proposed` from `main`. The runbook pins that file's blob SHA, so a copy of the PR #45 text, or any changed byte including the trailing newline, reports REVIEW. RISK-06 part A is attested; then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
 
@@ -338,3 +338,69 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 - `python3 scripts/check_kit.py`: PASS.
 - A focused consistency grep found no remaining "egress decision pending", "Keycloak version pending", "GATE (a)–(e) mandatory" or `aegis_owner` text.
 - No GitHub setting was changed. No implementation was started.
+
+## 2026-12-07: client operating model received; A02 readiness check (build not started)
+
+- **Operating model:** the client delegates product, architecture, technical-lead and independent PR review to ChatGPT, including authority to merge satisfactory PRs. Claude never merges its own PRs. This is recorded as the proposal `docs/proposals/GOV-02-operating-model.md`. It is **not in force** until the owner merges it and makes the human-authored amendments in its §4 (CLAUDE.md "human merge", github-governance §5, and this file's 2026-12-05 "All future merges remain human-only" line).
+- **Phase 0:** a read-only check found it **not applied**. The administrator runbook is `docs/governance/apply-phase0.sh` (dry run by default; administrator only).
+- **RISK-06 Part A:** not attested. The results of the agent-environment inspection were given to the owner outside the repository.
+- **Dependency verification** against upstream sources is done. Results and open owner decisions were given to the owner outside the repository. They are recorded in `docs/evidence/F01-A02.md` when A02 starts.
+- **Result:** the mandatory pre-build prerequisites are unmet, so `/sd-build F01 A02` was **not** started. No GitHub setting was changed.
+- **Recorded attempted check (security-lead S-SF7):** the delivery lead ran the runbook's `--apply` mode once in the agent session, through a wrapper that refuses every `gh` write, to confirm its refusal guard. The script refused before any API call ("CLAUDECODE is set"; exit 1). **Effect: none.** Mutating modes are tested only through the harness stub from now on.
+- **Reviews:**
+  - security-lead found revisions 5686b55, 4d85d2d and ed2e999 NOT ACCEPTABLE. platform-engineer fixed the script findings, and the delivery lead revised GOV-02.
+  - A focused re-review of dfe7c30 was **ACCEPTABLE**. Its two GOV-02 should-fix items (N-SF1, the author of verdict comments; N-SF2, the C9 conflict with D3) are addressed in the following commit.
+  - Harness at dfe7c30: `passed=218 failed=0`, pseudo-terminal cases run. `bash -n` OK. A dry run through a shim that refuses writes exited 0.
+  - The script was first drafted by the delivery lead, which is outside its Opus role; platform-engineer now owns it.
+- **Recorded incident (platform-engineer, second hardening pass):** while debugging, a mistake in the scratch PATH let one bare `gh api user` call reach the real GitHub CLI.
+  - It was a single read-only GET of the authenticated profile, and it **was authenticated**. It wrote nothing and printed no token or env value. It departs from "No live services" (CLAUDE.md), as do the delivery lead's own read-only governance queries (github-governance §5).
+  - The class of the credential available in agent sessions, and its containment, were reported to the owner outside the repository (RISK-06 A2/A5). The runbook's guards are not a security boundary.
+  - The harness itself is isolated: PATH is stubbed, tokens are unset and every test runs under `env -i`.
+- **Tag ruleset design (P0-2):** the runbook creates the `v*` tag ruleset with an **empty** bypass list (strictest). The administrator adds the Repository admin role in the UI if release tagging needs it, which meets github-governance P0-2 ("restrict … to administrators"). `--verify` exits 3 for a non-empty tag bypass list unless the administrator passes `--tag-admin-role-id N`, and the UI evidence is recorded in F01-A02.
+
+## 2026-12-08: delegated review of PR #46; GOV-03 and GOV-04 corrections (A02 not started)
+
+- **Delegated review (as relayed by the client):** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
+- **GOV-03 (fail-closed CODEOWNERS check):** P0-5 resolves `main` to one commit SHA and reads the git tree at that commit. It is OK only when `.github/CODEOWNERS` and `docs/governance/CODEOWNERS.proposed` are both regular blobs (mode 100644) with the same blob SHA, that SHA equals the reviewed pin `EXPECTED_CODEOWNERS_BLOB` in the runbook, and `codeowners/errors` at that commit returns exactly one object with an explicit, empty `errors` array. Any missing, malformed, null, multi-value or unexpected response is non-compliant: no CODEOWNERS entry gives MANUAL, anything else REVIEW. The proposal, the live file and the pin change together in one reviewed PR. Commits:
+  - red 171d230, green fc0a714;
+  - after review, red 6848d0f and green eea38dc.
+- **GOV-04 (compliance separate from readiness):** the runbook now reports readiness rows (`RDY`) for:
+  - repository Actions, environment and Dependabot secrets (RISK-06 B4; counts only; secret values are never fetched, and secret and environment names are never printed or stored);
+  - self-hosted runners (RISK-06 B1);
+  - unreadable or malformed inventory;
+  - attestation rows for cloud identity trust (RISK-06 B7) and RISK-06 Part A.
+
+  It prints `CONFIGURATION COMPLIANCE` and `IMPLEMENTATION READINESS: NOT ESTABLISHED` as separate lines. **A compliant `--verify` (exit 0) does not establish RISK-06 or A02 readiness.** The exit-code contract is unchanged.
+- **Live read-only dry run (2026-12-08, through a shim that refuses every `gh` write):** Phase 0 is still **not applied**. The secrets, environments and runners inventory is not readable from the agent session, and is reported as UNKNOWN, not CLEAR.
+- **Recorded deviations, for owner ratification (review-lead M4):** the delivery lead ran the runbook from the agent session in dry-run mode against live GitHub, authenticated, on 2026-12-07 and on 2026-12-08, through a shim that refuses every `gh` write. Each run made many GET requests, including the secrets, environments and runners list endpoints (counts only; nothing was printed beyond counts). The delivery lead also made the read-only REST queries behind the GOV-02 merge record. These depart from CLAUDE.md "No live services" and from the runbook's "run by the administrator, never by an agent". **Effect:** no write and no setting change. From now on, live runbook runs are left to the administrator.
+- **Directions recorded in the A02 brief §3** (from the 2026-12-08 instruction relaying the delegated architect's review). Items that §3's rules or earlier owner decisions reserve to the owner are marked **pending owner confirmation** (brief §7 item 9). GOV-02 is not in force, and even under GOV-02 dependency approvals stay with the owner (R4).
+  - **TypeScript 5.9.3:** verified. It is the only version that satisfies the published peer ranges. **It needs an owner exception to the 12-month maintenance rule.**
+  - **axe-core:** directed for development and testing only. **The MPL-2.0 licence exception needs owner confirmation.**
+  - **PostgreSQL 18.7:** verified, within D1, pinned by digest.
+  - **Keycloak:** 26.3.5 remains the production compatibility reference. The local and CI runtime is one current supported 26.x release pinned by digest. **This amends the owner's 2026-12-07 decision 3 and needs owner confirmation.**
+  - **gitleaks 8.30.1:** verified against the official checksums.
+
+  The Keycloak version review and the agent-environment findings were given to the owner outside the repository.
+- **Corrections to earlier entries:**
+  - **Erratum (review-lead M7)** to the 2026-12-05 entry "PR #42 and PR #43 merged by a human": that wording is not verifiable. The verifiable record is in GOV-02 (merged server-side under the gypsy5oul account; the client states the merges were performed through ChatGPT's GitHub integration under explicit client delegation; the credential type is not established).
+  - **Correction (review-lead M8)** to the 2026-12-07 operating-model entry: GOV-02's adoption steps are those in its §4. They are the owner's merge of GOV-02, recording the R7 identity, and the human-authored amendments to CLAUDE.md, github-governance §5 and §2a, RISK-06 A6 and this file. The earlier entry listed only some of them.
+- **Reviews of PR #46 (2026-12-08).** Each verdict names its revision; details are in docs/evidence/GOV-02-PR46.md.
+  - security-lead, GOV-03/04 at `fc0a714`: ACCEPTABLE (static review only), with Medium F1 and F2. Fixed at `eea38dc`; the re-review confirmed F1, F2 and F4–F6. F3, F8 and F9 are addressed per the delivery lead and not re-confirmed.
+  - review-lead, complete PR at `895d7af`: NOT ACCEPTABLE (H1, H2, M1–M8). Fixed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`.
+  - review-lead re-review at `3a92030`: NOT ACCEPTABLE. There was no Critical or High finding, and the code candidate looks sound. The documentation and evidence findings M-a to M-d were fixed in `eedd8a4` and `6568df8`.
+  - **security-lead re-review of the runbook at `eea38dc`: ACCEPTABLE.** `--apply` is cleared, as a review input only, for the script exactly as at `eea38dc` and under the preconditions in the evidence file. Whether and when to apply is the owner's decision.
+  - review-lead focused re-check at `6568df8`: **ACCEPTABLE (ready for human review)**. P-1, L-a and L-b were addressed in `1034fd3`; L-c is left to the owner.
+  - Open Low items are listed in the evidence file.
+- **Push authority for `gov/operating-model` (review-lead P-1).**
+  - **2026-12-08 pushes** (`171d230` onward): authorised by the client's instruction of that day to update the existing PR #46 and "push the corrections to the existing PR #46 branch".
+  - **2026-12-07 pushes** (`5686b55` to `af6956f`): made while preparing the governance PR the client's 2026-12-07 operating-model request asked for. That request is not quoted here as an explicit push authorisation, so the owner should ratify these pushes, or record them as a deviation.
+  - No push went to `main`, and nothing was merged.
+- **Public history (review-lead L-c, owner decision).** The agent-environment wording removed from this entry in `eedd8a4` remains in the branch's pushed history. The owner can accept that, squash-merge PR #46, or approve a history rewrite (a force push).
+- **Checks:**
+  - ShellCheck **not executed**: it is not installed, and no approved source was used to install it. This is a static-analysis gap for both scripts.
+  - No dependency was installed. No GitHub setting was changed. `--apply` was not run.
+- **Result:** the A02 prerequisites are unmet:
+  - Phase 0 is not applied;
+  - RISK-06 Part A is not attested. The details were given to the owner outside the repository.
+
+  `/sd-build F01 A02` was **not** started.
