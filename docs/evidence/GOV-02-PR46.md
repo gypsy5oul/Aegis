@@ -64,20 +64,20 @@ Every run was `env -i PATH=/usr/bin:/bin HOME=/tmp bash docs/governance/test-app
 | Pin consistency | `EXPECTED_CODEOWNERS_BLOB` = `git hash-object docs/governance/CODEOWNERS.proposed` = `3c27bf0acd12081528efefa631b57565db941bc3` |
 | ShellCheck | **Not executed.** It is not installed, and no approved source was used. Effect: there is no static-analysis lint of either script. |
 | `--apply` against GitHub | **Not run** (instruction). The harness covers two parts only. Group ag runs `--apply` against a fully compliant fixture, where nothing needs writing (one summary, exit 0). Group j tests successful writes only at function level, with `gh` replaced by a shell function. A write path accepted by a GitHub-like server has never been run. |
-| Live invocations from the agent session | These are recorded in docs/state.md:
-- two read-only dry runs, on 2026-12-07 and 2026-12-08, through a shim that refuses every `gh` write (deviations for owner ratification);
-- one `--apply` run on 2026-12-07 through that shim, refused before any API call (exit 1, no effect);
-- one stray, authenticated, read-only `gh api user` call during script hardening (recorded incident).
+| Live invocations from the agent session | Four, all recorded in docs/state.md; see the list below this table. None was run after the 2026-12-08 dry run. |
 
-None was run after 2026-12-08's dry run. |
+**Live invocations from the agent session:**
+- **Two read-only dry runs**, on 2026-12-07 and 2026-12-08. Both went through a shim that refuses every `gh` write. They are recorded as deviations for the owner to ratify.
+- **One `--apply` run**, on 2026-12-07, through the same shim. It was refused before any API call (exit 1, no effect).
+- **One stray, authenticated, read-only `gh api user` call**, made during script hardening. It is recorded as an incident.
 
 ## Reviews
 
 | Reviewer | Revision | Verdict |
 |---|---|---|
-| security-lead (GOV-03/GOV-04) | `fc0a714` | ACCEPTABLE, static review only. Medium F1 (symlink) and F2 (self-referential baseline); Low F3–F9. All addressed at `eea38dc`. |
+| security-lead (GOV-03/GOV-04) | `fc0a714` | ACCEPTABLE, static review only. Medium F1 (symlink) and F2 (self-referential baseline); Low F3–F9. The `eea38dc` re-review confirmed F1, F2, F4, F5 and F6 resolved. F3, F8 and F9 were addressed per the delivery lead but not re-confirmed by security-lead. F7 is covered by harness groups y and ag. |
 | review-lead (complete PR) | `895d7af` | NOT ACCEPTABLE: H1, H2, M1–M8, L1–L9. Addressed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`; L9 is pre-existing and left as is. |
-| review-lead (complete PR, re-review) | `3a92030` | NOT ACCEPTABLE, no Critical or High. The code candidate `eea38dc` looks sound. Medium M-a to M-d and Low L-1 to L-8 are documentation and evidence findings, addressed in the following commit except L-7 and L-8 (listed below). |
+| review-lead (complete PR, re-review) | `3a92030` | NOT ACCEPTABLE, no Critical or High. The code candidate `eea38dc` looks sound. Medium M-a to M-d and Low L-1 to L-8 are documentation and evidence findings, addressed in `eedd8a4` and `6568df8`, except L-7 and L-8 (listed below). |
 | security-lead (runbook re-review and `--apply` clearance) | `eea38dc` | **ACCEPTABLE.** No Critical, High or Medium. F1, F2, F4, F5, F6 and M1 are confirmed resolved, and M6 is acceptable. Five Low findings: N1–N4 are listed below, and N5 (this table) is fixed. **`--apply` is cleared, as a review input only, for the script exactly as at `eea38dc`, under the preconditions below.** |
 
 ## `--apply` preconditions (security-lead, 2026-12-08, script at `eea38dc`)
