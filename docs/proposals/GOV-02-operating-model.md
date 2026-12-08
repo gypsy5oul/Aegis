@@ -4,9 +4,9 @@
 
 **Origin:** client instruction to the delivery lead, 2026-12-07. This record was written by the delivery lead (an agent). It changes no setting and no governing instruction.
 
-**Review:** security-lead reviewed revisions 5686b55, 4d85d2d and ed2e999; all three were NOT ACCEPTABLE. A focused re-review of dfe7c30 was ACCEPTABLE, with two new should-fix items, N-SF1 and N-SF2. This revision addresses those two and the review's GOV-02 nits.
+**Review:** security-lead reviewed revisions 5686b55, 4d85d2d and ed2e999; all three were NOT ACCEPTABLE. A focused re-review of dfe7c30 was ACCEPTABLE, with two new should-fix items, N-SF1 and N-SF2, which af6956f addressed. Later reviews of PR #46, each naming its revision, are recorded in docs/state.md (2026-12-08) and docs/evidence/GOV-02-PR46.md.
 
-**Delegated review (2026-12-08):** the delegated architect and product manager reviewed PR #46 at af6956f9ed8e684d70c38324c373f982dbd7b0dc and **approved GOV-02 in principle**. It remains a proposal until the repository owner formally adopts it (Status above). The future merge identity for the delegated reviewer is to be a dedicated, least-privileged, repository-scoped identity (R7). **No such identity exists yet**, and nothing in this repository creates, grants or stores one.
+**Delegated review (2026-12-08, as relayed by the client):** the delegated architect and product manager reviewed PR #46 at af6956f9ed8e684d70c38324c373f982dbd7b0dc and **approved GOV-02 in principle**. It remains a proposal until the repository owner formally adopts it (Status above). The future merge identity for the delegated reviewer is to be a dedicated, least-privileged, repository-scoped identity (R7). **No such identity exists yet**, and nothing in this repository creates, grants or stores one.
 
 **Verifiable record of the delegated merges of PR #42 and PR #43** (read-only GitHub REST API, 2026-12-08):
 

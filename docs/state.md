@@ -4,7 +4,7 @@ Accepted slices: F01/A01
 Owner approvals: 2026-12-05 Product Owner — ADR-0001 D1–D7 approved with corrections (D7 RLS deferral for F01 only; ARCH-REQ-F02-RLS). Second review the same day: D8 outbox deferral, the F01 API status/error contract, catalogue and session endpoints, description and status fields, the emergency principal-suspension design with blocked re-login, `aegis_admin` in principle approved; RISK-24 accepted; ID-token storage approved subject to key management and retention; operational values provisional. See the entries of that date. Final acceptance the same day: the A01 planning package at `ac03752` (GitHub #1; F01 tracking #33); the interim single-maintainer governance model (github-governance.md §2a); TOOL-001 branch-history rewrite (Option A); TOOL-002 fix requested.
 Current baseline: docs/product.md v1
 Approved stack (ADR-0001, 2026-12-05): Go + same-origin BFF, embedded React/Vite/TypeScript, PostgreSQL, pgx, sqlc, goose, containerised Keycloak with local TLS
-Next: the administrator applies and verifies Phase 0 (including D-A) and places CODEOWNERS from PR #45; RISK-06 part A is attested; then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session
+Next: the administrator applies and verifies Phase 0 (including D-A) and places `.github/CODEOWNERS` only after PR #46 merges, as a byte-for-byte copy of `docs/governance/CODEOWNERS.proposed` from `main`. The runbook pins that file's blob SHA, so a copy of the PR #45 text, or any changed byte including the trailing newline, reports REVIEW. RISK-06 part A is attested; then `/sd-build F01 A02` on `feat/f01-a02-bootstrap`, in a fresh session
 
 Append dated entries with branch, base, scope, agent names, decisions, checks run, outstanding failures, evidence paths and exact next command. Owner approvals must refer to actual human decisions. Never infer approval from elapsed time or prior discussion.
 
@@ -360,7 +360,7 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
 
 ## 2026-12-08: delegated review of PR #46; GOV-03 and GOV-04 corrections (A02 not started)
 
-- **Delegated review:** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
+- **Delegated review (as relayed by the client):** the delegated architect and product manager reviewed PR #46 at af6956f and reproduced the 218 offline governance checks and the kit validation. GOV-02 is **approved in principle**. It remains a proposal until the repository owner formally adopts it. No merge identity for the delegated reviewer exists yet. None was created, and no permission or credential was granted or stored. The verifiable facts of the PR #42 and #43 merges are recorded in GOV-02, separate from the client's statement about how they were performed.
 - **GOV-03 (fail-closed CODEOWNERS check):** P0-5 resolves `main` to one commit SHA and reads the git tree at that commit. It is OK only when `.github/CODEOWNERS` and `docs/governance/CODEOWNERS.proposed` are both regular blobs (mode 100644) with the same blob SHA, that SHA equals the reviewed pin `EXPECTED_CODEOWNERS_BLOB` in the runbook, and `codeowners/errors` at that commit returns exactly one object with an explicit, empty `errors` array. Any missing, malformed, null, multi-value or unexpected response is non-compliant: no CODEOWNERS entry gives MANUAL, anything else REVIEW. The proposal, the live file and the pin change together in one reviewed PR. Commits:
   - red 171d230, green fc0a714;
   - after review, red 6848d0f and green eea38dc.
@@ -389,6 +389,6 @@ Actual human decisions and independent findings, recorded by the delivery lead. 
   - No dependency was installed. No GitHub setting was changed. `--apply` was not run.
 - **Result:** the A02 prerequisites are unmet:
   - Phase 0 is not applied;
-  - RISK-06 Part A A3 fails (the agent network is unrestricted), and other items need attestation.
+  - RISK-06 Part A is not attested. The details were given to the owner outside the repository.
 
   `/sd-build F01 A02` was **not** started.

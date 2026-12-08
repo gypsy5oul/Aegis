@@ -29,6 +29,12 @@ Secret values are never fetched. Secret names and environment names are never pr
 
 **Lockstep rule.** `CODEOWNERS.proposed`, `.github/CODEOWNERS` and `EXPECTED_CODEOWNERS_BLOB` change together in one reviewed PR. The harness checks that the pin equals `git hash-object docs/governance/CODEOWNERS.proposed`.
 
+**Placement order for the administrator.**
+1. Wait until this PR is merged.
+2. Copy `docs/governance/CODEOWNERS.proposed` from `main`, **byte for byte**, to `.github/CODEOWNERS`, in a human-authored PR.
+
+Copying the PR #45 text, or changing any byte (including the trailing newline), gives P0-5 REVIEW.
+
 ## Commits (test first)
 
 | Step | Commit | Harness result | Who ran it |
@@ -37,6 +43,13 @@ Secret values are never fetched. Secret names and environment names are never pr
 | GOV-03/04 green | `fc0a714` | `passed=496 failed=0` | platform-engineer, then the delivery lead independently |
 | Review-fix red | `6848d0f` | `passed=594 failed=382`; failures only in the intended groups | test-engineer, then the delivery lead independently |
 | Review-fix green | `eea38dc` | `passed=977 failed=0`, no SKIP | platform-engineer, then the delivery lead independently |
+
+**Why the review-fix totals differ (976 at red, 977 at green).** `eea38dc` also changed the harness. Per `git diff --stat 6848d0f eea38dc -- docs/governance/test-apply-phase0.sh`, 2 lines were added and 6 removed:
+- aa13 was corrected. It had required an ATTEST row starting with "RISK-06 B7", which contradicted x1, x3 and aa5; it now checks that the OIDC row cites B7.
+- **aa14 was added**: exactly two ATTEST rows. This is the extra assertion.
+- Two legacy contents-API fixture lines and their comment were removed, as planned at the red step.
+
+No other assertion changed.
 
 Every run was `env -i PATH=/usr/bin:/bin HOME=/tmp bash docs/governance/test-apply-phase0.sh`, with a stubbed `gh`. Every run had a WRITE-ATTEMPT count of 0.
 
@@ -50,12 +63,27 @@ Every run was `env -i PATH=/usr/bin:/bin HOME=/tmp bash docs/governance/test-app
 | `python3 scripts/check_kit.py` | PASS |
 | Pin consistency | `EXPECTED_CODEOWNERS_BLOB` = `git hash-object docs/governance/CODEOWNERS.proposed` = `3c27bf0acd12081528efefa631b57565db941bc3` |
 | ShellCheck | **Not executed.** It is not installed, and no approved source was used. Effect: there is no static-analysis lint of either script. |
-| `--apply` against GitHub | **Not run** (instruction). The successful-apply path is covered only by the stub harness (group ag). |
-| Live dry runs | Two read-only dry runs from the agent session, on 2026-12-07 and 2026-12-08, through a shim that refuses every `gh` write. They are recorded in docs/state.md as deviations for owner ratification. None was run after that. |
+| `--apply` against GitHub | **Not run** (instruction). The harness covers two parts only. Group ag runs `--apply` against a fully compliant fixture, where nothing needs writing (one summary, exit 0). Group j tests successful writes only at function level, with `gh` replaced by a shell function. A write path accepted by a GitHub-like server has never been run. |
+| Live invocations from the agent session | These are recorded in docs/state.md:
+- two read-only dry runs, on 2026-12-07 and 2026-12-08, through a shim that refuses every `gh` write (deviations for owner ratification);
+- one `--apply` run on 2026-12-07 through that shim, refused before any API call (exit 1, no effect);
+- one stray, authenticated, read-only `gh api user` call during script hardening (recorded incident).
+
+None was run after 2026-12-08's dry run. |
 
 ## Reviews
 
-The outcomes are recorded in docs/state.md (2026-12-08). Each verdict names the revision it covers.
+| Reviewer | Revision | Verdict |
+|---|---|---|
+| security-lead (GOV-03/GOV-04) | `fc0a714` | ACCEPTABLE, static review only. Medium F1 (symlink) and F2 (self-referential baseline); Low F3–F9. All addressed at `eea38dc`. |
+| review-lead (complete PR) | `895d7af` | NOT ACCEPTABLE: H1, H2, M1–M8, L1–L9. Addressed in `d0a6c7a`, `6848d0f`, `eea38dc` and `3a92030`; L9 is pre-existing and left as is. |
+| review-lead (complete PR, re-review) | `3a92030` | NOT ACCEPTABLE, no Critical or High. The code candidate `eea38dc` looks sound. Medium M-a to M-d and Low L-1 to L-8 are documentation and evidence findings, addressed in the following commit except L-7 and L-8 (listed below). |
+| security-lead (runbook re-review and `--apply` clearance) | `eea38dc` | **Pending.** Until it is recorded, the administrator uses only the dry run (GOV-02 §6). |
+
+## Open Low items (not fixed in this PR)
+
+- **review-lead L-7:** the `--help` exit-code table does not say that `--apply` exits with the code of its final `--verify` re-check (behaviour in apply-phase0.sh, `apply` case).
+- **review-lead L-8:** the harness still sets up one dead contents-API fixture. `hasnt` checks only stdout, so the canary-name checks v3, aa9 and ab2 do not check stderr (u2 does).
 
 ## Rollback
 
