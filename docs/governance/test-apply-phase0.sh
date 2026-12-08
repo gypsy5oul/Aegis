@@ -14,6 +14,7 @@ trap cleanup EXIT
 STUB="$W/bin"; mkdir -p "$STUB"
 PASS=0; FAIL=0
 P="repos/gypsy5oul/Aegis"
+SHA_A="$(printf 'a%.0s' $(seq 1 40))"; SHA_B="$(printf 'b%.0s' $(seq 1 40))"
 
 cat >"$STUB/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
@@ -77,9 +78,10 @@ new_fixture() {
   put "$P/actions/permissions/selected-actions" '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":[]}'
   put "$P/actions/permissions/workflow" '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}'
   put "$P/actions/permissions/fork-pr-contributor-approval" '{"approval_policy":"all_external_contributors"}'
-  for e in actions/secrets actions/variables actions/runners environments; do put "$P/$e" '{"total_count":0}'; done
-  put "$P/contents/.github/CODEOWNERS" '{"sha":"abc"}'
-  put "$P/contents/docs/governance/CODEOWNERS.proposed" '{"sha":"abc"}'
+  for e in actions/secrets actions/variables actions/runners; do put "$P/$e" '{"total_count":0}'; done
+  put "$P/environments" '{"total_count":0,"environments":[]}'
+  put "$P/contents/.github/CODEOWNERS" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
+  put "$P/contents/docs/governance/CODEOWNERS.proposed" "{\"type\":\"file\",\"sha\":\"$SHA_A\"}"
   put "$P/codeowners/errors" '{"errors":[]}'
 }
 
@@ -415,6 +417,180 @@ check "read-back reads the permissions endpoint" "$(cat "$W/rb.log")" "$P/action
 if grep -q 'OK .*read-back' <<<"$r"; then ok "read-back OK row when pinned"; else bad "read-back row: $r"; fi
 r="$( ( source "$SCRIPT"; gh() { echo '{"sha_pinning_required":false}'; }; readback_pinning; echo "NC=$NONCOMPLIANT" ) )"
 if grep -q 'FAILED' <<<"$r" && grep -q 'NC=1' <<<"$r"; then ok "read-back FAILED row when not pinned"; else bad "read-back unpinned: $r"; fi
+
+NEW_START=$((PASS+FAIL))
+CO="$P/contents/.github/CODEOWNERS"; PR_="$P/contents/docs/governance/CODEOWNERS.proposed"; CE="$P/codeowners/errors"
+file_json() { printf '{"type":"file","sha":"%s"}' "$1"; }
+
+echo "(t) GOV-03: P0-5 fails closed"
+new_fixture; run -- --verify
+check "t1 valid everything: verify exit 0" "$RC" 0; has "t1 P0-5 OK row" 'P0-5   OK'
+# p05 NAME : after the fixture was mutated, expect a REVIEW row, no OK row, exit 2
+p05() { run -- --verify; check "$1: exit 2" "$RC" 2; hasnt "$1: no P0-5 OK row" 'P0-5   OK'; has "$1: P0-5 REVIEW row" 'P0-5   REVIEW'; }
+new_fixture; put "$CE" '{}';                       p05 "t2 errors property missing"
+new_fixture; put "$CE" '{"errors":null}';          p05 "t3 errors null"
+new_fixture; put "$CE" '{"errors":{}}';            p05 "t4 errors object"
+new_fixture; put "$CE" '{"errors":"none"}';        p05 "t5 errors string"
+new_fixture; put "$CE" '{"errors":[{"line":1,"kind":"Invalid owner"}]}'; p05 "t6 errors non-empty array"
+new_fixture; put "$CE" '[]';                       p05 "t7 errors top-level array"
+new_fixture; put "$CE" 'not json';                 p05 "t8 errors body not JSON"
+new_fixture; fail_with "$CE" "gh: Server Error (HTTP 500)"; p05 "t9 errors HTTP 500"
+new_fixture; fail_with "$CE" "gh: Forbidden (HTTP 403)";    p05 "t10 errors HTTP 403"
+new_fixture; fail_with "$CE" "gh: Not Found (HTTP 404)";    p05 "t11 errors HTTP 404"
+new_fixture; put "$CE" '{"errors":[],"extra":1}'; run -- --verify; check "t12 extra properties with empty errors array: still OK, exit 0" "$RC" 0
+i=20
+for side in main prop; do
+  if [[ $side == main ]]; then F="$CO"; else F="$PR_"; fi
+  new_fixture; put "$F" '{"type":"file"}';                                   p05 "t$((i++)) $side sha missing"
+  new_fixture; put "$F" '{"type":"file","sha":null}';                         p05 "t$((i++)) $side sha null"
+  new_fixture; put "$F" "$(file_json "$(printf 'g%.0s' $(seq 1 40))")";       p05 "t$((i++)) $side sha non-hex"
+  new_fixture; put "$F" "$(file_json "${SHA_A:1}")";                          p05 "t$((i++)) $side sha 39 chars"
+  new_fixture; put "$F" "$(file_json "${SHA_A}a")";                           p05 "t$((i++)) $side sha 41 chars"
+  new_fixture; put "$F" "$(file_json "$(printf 'A%.0s' $(seq 1 40))")";       p05 "t$((i++)) $side sha upper case"
+  new_fixture; put "$F" '{"type":"file","sha":12}';                           p05 "t$((i++)) $side sha number"
+  new_fixture; put "$F" "{\"type\":\"dir\",\"sha\":\"$SHA_A\"}";              p05 "t$((i++)) $side type not file"
+  new_fixture; put "$F" "{\"sha\":\"$SHA_A\"}";                               p05 "t$((i++)) $side type missing"
+  new_fixture; put "$F" "[{\"type\":\"file\",\"sha\":\"$SHA_A\"}]";           p05 "t$((i++)) $side top-level array"
+  new_fixture; put "$F" 'not json';                                           p05 "t$((i++)) $side body not JSON"
+  new_fixture; fail_with "$F" "gh: Server Error (HTTP 500)";                  p05 "t$((i++)) $side HTTP 500"
+  new_fixture; fail_with "$F" "gh: Forbidden (HTTP 403)";                     p05 "t$((i++)) $side HTTP 403"
+done
+new_fixture; put "$PR_" "$(file_json "$SHA_B")"; p05 "t60 SHAs differ (proposal not identical)"
+new_fixture; fail_with "$PR_" "gh: Not Found (HTTP 404)"; p05 "t61 proposal file cannot be read (404)"
+new_fixture; fail_with "$CO" "gh: Not Found (HTTP 404)"
+run -- --verify; check "t62 CODEOWNERS absent: exit 2" "$RC" 2; has "t62 P0-5 MANUAL row" 'P0-5   MANUAL'; hasnt "t62 no P0-5 OK row" 'P0-5   OK'
+new_fixture; put "$CO" "$(file_json "$SHA_B")"; put "$PR_" "$(file_json "$SHA_B")"; run -- --verify
+check "t63 equal valid SHAs other than A: exit 0" "$RC" 0; has "t63 P0-5 OK row" 'P0-5   OK'
+new_fixture; put "$CE" '{}'; run --
+check "t64 dry-run with missing errors property: exit 0" "$RC" 0; hasnt "t64 no P0-5 OK row" 'P0-5   OK'
+
+echo "(u) GOV-04: RDY rows, repository Actions secrets"
+rdy() { has "$1" "RDY    $2 +$3"; }
+new_fixture; run -- --verify
+check "u1 verify exit 0" "$RC" 0
+rdy "u1 secrets 0 CLEAR" CLEAR 'repository Actions secrets: 0'
+new_fixture; put "$P/actions/secrets" '{"total_count":3,"secrets":[{"name":"CANARY_SECRET_NAME"}]}'; run -- --verify
+rdy "u2 secrets 3 ATTENTION" ATTENTION 'repository Actions secrets: 3\b.*RISK-06 B3'
+hasnt "u2 CANARY name never printed" 'CANARY_SECRET_NAME'; check "u2 canary absent from stderr" "$(grep -c CANARY "$ERR")" 0
+hasnt "u2 no INV row for actions/secrets" 'INV +INFO +actions/secrets'; nowrite "u2 no write"
+for code in 403 500 404; do
+  new_fixture; fail_with "$P/actions/secrets" "gh: Error (HTTP $code)"; run -- --verify
+  rdy "u3 secrets HTTP $code UNKNOWN" UNKNOWN 'repository Actions secrets: not readable'
+  check "u3 secrets HTTP $code: exit 0 (RDY never affects it)" "$RC" 0
+done
+n=0
+for body in '[]' '{}' '{"total_count":"3"}' '{"total_count":-1}' '{"total_count":1.5}' '{"total_count":null}' '{"total_count":true}' 'not json' '"x"' '[{"total_count":1}]'; do
+  n=$((n+1)); new_fixture; put "$P/actions/secrets" "$body"; run -- --verify
+  rdy "u4.$n secrets malformed $body" UNKNOWN 'repository Actions secrets: malformed response'
+  hasnt "u4.$n no INV row for actions/secrets" 'INV +INFO +actions/secrets'
+done
+
+echo "(v) GOV-04: RDY rows, environment secrets"
+env_setup() {
+  put "$P/environments" '{"total_count":2,"environments":[{"name":"prod env"},{"name":"staging"}]}'
+  put "$P/environments/prod%20env/secrets" '{"total_count":0,"secrets":[]}'
+  put "$P/environments/staging/secrets" '{"total_count":0,"secrets":[]}'
+}
+new_fixture; run -- --verify
+rdy "v1 no environments CLEAR" CLEAR 'environment secrets: no environments'
+new_fixture; env_setup; run -- --verify
+rdy "v2 all zero CLEAR" CLEAR 'environment secrets: 0 across 2 environment\(s\)'
+check "v2 name URL-encoded in the request" "$(grep -c '^GET .*environments/prod%20env/secrets' "$FIX/calls.log")" 1
+check "v2 second environment requested" "$(grep -c '^GET .*environments/staging/secrets' "$FIX/calls.log")" 1
+hasnt "v2 environment names never printed" 'prod env|staging'
+new_fixture; env_setup; put "$P/environments/staging/secrets" '{"total_count":2,"secrets":[{"name":"CANARY_SECRET_NAME"},{"name":"CANARY_2"}]}'; run -- --verify
+rdy "v3 one environment with secrets ATTENTION" ATTENTION 'environment secrets:.*RISK-06 B3'
+hasnt "v3 no CLEAR environment row" 'RDY    CLEAR +environment secrets'
+hasnt "v3 CANARY never printed" 'CANARY'; check "v3 exit 0" "$RC" 0; nowrite "v3 no write"
+for code in 403 500 404; do
+  new_fixture; env_setup; fail_with "$P/environments/staging/secrets" "gh: Error (HTTP $code)"; run -- --verify
+  rdy "v4 per-environment read HTTP $code UNKNOWN" UNKNOWN 'environment secrets:'
+  hasnt "v4 HTTP $code: no CLEAR environment row" 'RDY    CLEAR +environment secrets'
+done
+n=0
+for body in '[]' '{}' '{"total_count":"1"}' '{"total_count":-1}' 'not json' '{"total_count":null}'; do
+  n=$((n+1)); new_fixture; env_setup; put "$P/environments/prod%20env/secrets" "$body"; run -- --verify
+  rdy "v5.$n per-environment malformed $body UNKNOWN" UNKNOWN 'environment secrets:'
+  hasnt "v5.$n no CLEAR environment row" 'RDY    CLEAR +environment secrets'
+done
+for code in 403 500; do
+  new_fixture; fail_with "$P/environments" "gh: Error (HTTP $code)"; run -- --verify
+  rdy "v6 environment list HTTP $code UNKNOWN" UNKNOWN 'environment secrets:'
+done
+n=0
+for body in '[]' '{}' 'not json' '{"total_count":1}' '{"environments":[]}' '{"total_count":"1","environments":[{"name":"a"}]}' '{"total_count":0,"environments":{}}' '{"total_count":0,"environments":null}' '{"total_count":-1,"environments":[]}'; do
+  n=$((n+1)); new_fixture; put "$P/environments" "$body"; run -- --verify
+  rdy "v7.$n environment list malformed $body UNKNOWN" UNKNOWN 'environment secrets:'
+  hasnt "v7.$n no CLEAR environment row" 'RDY    CLEAR +environment secrets'
+done
+new_fixture; env_setup; put "$P/environments" '{"total_count":3,"environments":[{"name":"prod env"},{"name":"staging"}]}'; run -- --verify
+rdy "v8 total_count above the array length UNKNOWN" UNKNOWN 'environment secrets:'
+hasnt "v8 no CLEAR environment row" 'RDY    CLEAR +environment secrets'
+
+echo "(w) GOV-04: RDY rows, self-hosted runners"
+new_fixture; run -- --verify; rdy "w1 runners 0 CLEAR" CLEAR 'self-hosted runners: 0'
+new_fixture; put "$P/actions/runners" '{"total_count":2,"runners":[{"name":"CANARY_RUNNER_NAME"}]}'; run -- --verify
+rdy "w2 runners 2 BLOCKED" BLOCKED 'self-hosted runners: 2\b.*RISK-06 B1'
+hasnt "w2 CANARY runner name never printed" 'CANARY_RUNNER_NAME'; hasnt "w2 no INV row for actions/runners" 'INV +INFO +actions/runners'
+check "w2 exit 0 (BLOCKED readiness is not a settings failure)" "$RC" 0; nowrite "w2 no write"
+for code in 403 500 404; do
+  new_fixture; fail_with "$P/actions/runners" "gh: Error (HTTP $code)"; run -- --verify
+  rdy "w3 runners HTTP $code UNKNOWN" UNKNOWN 'self-hosted runners: not readable'
+done
+n=0
+for body in '[]' '{}' '{"total_count":"2"}' '{"total_count":-1}' '{"total_count":1.5}' '{"total_count":null}' 'not json' '"x"'; do
+  n=$((n+1)); new_fixture; put "$P/actions/runners" "$body"; run -- --verify
+  rdy "w4.$n runners malformed $body" UNKNOWN 'self-hosted runners: malformed response'
+  hasnt "w4.$n no INV row for actions/runners" 'INV +INFO +actions/runners'
+done
+
+echo "(x) GOV-04: always-present ATTEST rows"
+for mode in --verify ""; do
+  new_fixture; run -- $mode
+  rdy "x1 OIDC ATTEST (${mode:-dry-run})" ATTEST 'cloud identity \(OIDC\) trust cannot be verified from GitHub.*RISK-06 B5'
+  rdy "x2 Part A ATTEST (${mode:-dry-run})" ATTEST 'RISK-06 Part A'
+done
+new_fixture; fail_with "$P/actions/secrets" "gh: Error (HTTP 500)"; fail_with "$P/actions/runners" "gh: Error (HTTP 500)"; fail_with "$P/environments" "gh: Error (HTTP 500)"; run -- --verify
+rdy "x3 OIDC ATTEST even when every read fails" ATTEST 'cloud identity \(OIDC\)'; rdy "x3 Part A ATTEST even when every read fails" ATTEST 'RISK-06 Part A'
+
+echo "(y) GOV-04: summary lines and the unchanged exit-code contract"
+new_fixture; run -- --verify
+check "y1 compliant: exit 0" "$RC" 0; has "y1 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'
+has "y1 readiness not established" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'; has "y1 disclaimer" 'does not establish RISK-06 or A02 readiness'
+check "y1 exactly one compliance line" "$(grep -c '^CONFIGURATION COMPLIANCE: ' "$OUT")" 1
+check "y1 summary after the last report row" "$(awk '/^RDY /{r=NR} /^CONFIGURATION COMPLIANCE: /{c=NR} /^IMPLEMENTATION READINESS: /{i=NR} END{print (r>0 && c>r && i>r) ? "yes" : "no"}' "$OUT")" yes
+new_fixture; put "$P/private-vulnerability-reporting" '{"enabled":false}'; run -- --verify
+check "y2 non-compliant: exit 2" "$RC" 2; has "y2 NON-COMPLIANT" '^CONFIGURATION COMPLIANCE: NON-COMPLIANT$'; has "y2 readiness line" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'
+rdy "y2 readiness rows still CLEAR" CLEAR 'repository Actions secrets: 0'
+new_fixture; put "$P/actions/permissions" '{"enabled":true,"allowed_actions":"selected"}'; run -- --verify
+check "y3 only unsupported: exit 3" "$RC" 3; has "y3 wording" '^CONFIGURATION COMPLIANCE: COMPLIANT EXCEPT UNSUPPORTED ROWS \(NOT A PASS\)$'; has "y3 readiness line" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'
+new_fixture; run --
+check "y4 dry-run: exit 0" "$RC" 0; has "y4 NOT EVALUATED" '^CONFIGURATION COMPLIANCE: NOT EVALUATED \(dry run\)$'
+has "y4 readiness line" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'; has "y4 disclaimer" 'does not establish RISK-06 or A02 readiness'
+new_fixture; put "$P/private-vulnerability-reporting" '{"enabled":false}'; run --
+check "y5 dry-run with pending changes: exit 0" "$RC" 0; has "y5 NOT EVALUATED" '^CONFIGURATION COMPLIANCE: NOT EVALUATED \(dry run\)$'
+new_fixture; put "$P/actions/secrets" '{"total_count":4}'; put "$P/actions/runners" '{"total_count":1}'; env_setup
+put "$P/environments/staging/secrets" '{"total_count":1}'; run -- --verify
+check "y6 compliant settings, secrets and runners present: exit 0" "$RC" 0
+has "y6 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'; rdy "y6 runner row BLOCKED" BLOCKED 'self-hosted runners: 1'
+rdy "y6 secrets row ATTENTION" ATTENTION 'repository Actions secrets: 4'; has "y6 readiness NOT ESTABLISHED" '^IMPLEMENTATION READINESS: NOT ESTABLISHED$'; nowrite "y6 no write"
+new_fixture; put "$P/actions/secrets" '{"total_count":4}'; put "$P/actions/runners" '{"total_count":1}'; run --
+check "y7 dry-run with secrets and runners: exit 0" "$RC" 0; nowrite "y7 no write"
+new_fixture; for e in actions/secrets actions/runners environments; do fail_with "$P/$e" "gh: Error (HTTP 500)"; done; run -- --verify
+check "y8 every readiness read failing, settings compliant: exit 0" "$RC" 0; has "y8 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'
+new_fixture; for e in actions/secrets actions/runners environments; do put "$P/$e" 'not json'; done; run -- --verify
+check "y9 every readiness body malformed, settings compliant: exit 0" "$RC" 0; has "y9 COMPLIANT" '^CONFIGURATION COMPLIANCE: COMPLIANT$'
+new_fixture; fail_with "$P/rulesets/11" "gh: Server Error (HTTP 500)"; run -- --verify
+check "y10 aborted run: exit 1" "$RC" 1; hasnt "y10 no COMPLIANT claim on abort" 'CONFIGURATION COMPLIANCE: COMPLIANT'
+echo "(z) GOV-04: inventory rows and call hygiene"
+new_fixture; run -- --verify
+hasnt "z1 no INV row for actions/secrets" 'INV +INFO +actions/secrets'; hasnt "z1 no INV row for actions/runners" 'INV +INFO +actions/runners'
+has "z1 INV row for actions/variables remains" 'INV +INFO +actions/variables'
+nowrite "z1 no write"; check "z1 no -X in the stub log" "$(grep -c -- '-X' "$FIX/calls.log")" 0
+check "z1 secrets endpoint read once" "$(grep -c '^GET .*/actions/secrets' "$FIX/calls.log")" 1
+check "z1 runners endpoint read once" "$(grep -c '^GET .*/actions/runners' "$FIX/calls.log")" 1
+NEW_COUNT=$((PASS+FAIL-NEW_START))
+echo "new GOV-03/GOV-04 assertions: $NEW_COUNT"
 
 echo
 echo "passed=$PASS failed=$FAIL"
